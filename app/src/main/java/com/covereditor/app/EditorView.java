@@ -18,7 +18,7 @@ import java.util.ArrayList;
 /** The canvas on screen: zoom, selection handles, dragging, crop box, drawing and eyedropper. */
 final class EditorView extends View {
 
-    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3, SPLIT = 4, ERASE = 5;
+    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3, SPLIT = 4;
 
     interface Listener {
         void onSelection();
@@ -42,10 +42,6 @@ final class EditorView extends View {
     final RectF crop = new RectF();
     float cropRatio;
 
-    // areas marked for the AI eraser, in canvas pixels
-    final ArrayList<Doc.Stroke> marks = new ArrayList<>();
-    float markSize = 40;
-
     // split grid
     int splitCols = 2, splitRows = 2;
 
@@ -60,7 +56,7 @@ final class EditorView extends View {
 
     // gesture state
     private static final int NONE = 0, DRAG = 1, SIZE = 2, TURN = 3, PAN = 4, PINCH_VIEW = 5,
-            PINCH_LAYER = 6, STROKE = 7, CROP_MOVE = 8, CROP_SIZE = 9, SAMPLE = 10, MARK = 11;
+            PINCH_LAYER = 6, STROKE = 7, CROP_MOVE = 8, CROP_SIZE = 9, SAMPLE = 10;
     private int gesture = NONE;
     private float downX, downY, lastX, lastY, startDist, startAngle;
     private boolean moved;
@@ -83,7 +79,6 @@ final class EditorView extends View {
         selected = -1;
         mode = MOVE;
         unsaved = false;
-        marks.clear();
         undo.clear();
         redo.clear();
         needFit = true;
@@ -132,7 +127,6 @@ final class EditorView extends View {
         if (doc.byId(selected) == null) selected = -1;
         if (resized) {
             needFit = true;
-            marks.clear();
         }
         if (mode == CROP) resetCrop();
         refresh();
@@ -209,7 +203,6 @@ final class EditorView extends View {
 
         if (mode == CROP) drawCrop(c);
         else if (mode == SPLIT) drawSplit(c);
-        else if (mode == ERASE) drawMarks(c);
         else if (mode == MOVE) drawSelection(c);
     }
 
@@ -258,32 +251,6 @@ final class EditorView extends View {
         ui.setStyle(Paint.Style.FILL);
         ui.setColor(0xffffffff);
         for (int i = 0; i < 5; i++) c.drawCircle(p[i * 2], p[i * 2 + 1], 3 * dp, ui);
-    }
-
-    private void drawMarks(Canvas c) {
-        if (marks.isEmpty()) return;
-        c.saveLayerAlpha(0, 0, getWidth(), getHeight(), 130);
-        c.translate(tx, ty);
-        c.scale(scale, scale);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xffff2d55);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeJoin(Paint.Join.ROUND);
-        for (Doc.Stroke s : marks) {
-            float[] a = s.pts.get(0);
-            if (s.pts.size() == 1) {
-                p.setStyle(Paint.Style.FILL);
-                c.drawCircle(a[0], a[1], s.size / 2, p);
-                continue;
-            }
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(s.size);
-            Path path = new Path();
-            path.moveTo(a[0], a[1]);
-            for (int i = 1; i < s.pts.size(); i++) path.lineTo(s.pts.get(i)[0], s.pts.get(i)[1]);
-            c.drawPath(path, p);
-        }
-        c.restore();
     }
 
     private void drawSplit(Canvas c) {
@@ -448,13 +415,6 @@ final class EditorView extends View {
             top.strokes.add(stroke);
             gesture = STROKE;
             refresh();
-        } else if (mode == ERASE) {
-            stroke = new Doc.Stroke();
-            stroke.size = markSize;
-            stroke.pts.add(new float[]{docX(x), docY(y)});
-            marks.add(stroke);
-            gesture = MARK;
-            invalidate();
         } else if (mode == SPLIT) {
             gesture = PAN;
         } else if (mode == CROP) {
@@ -513,7 +473,7 @@ final class EditorView extends View {
 
     private void move(MotionEvent e) {
         float x = e.getX(), y = e.getY();
-        if (!moved && Math.hypot(x - downX, y - downY) < 3 * dp && gesture != STROKE && gesture != SAMPLE && gesture != MARK) return;
+        if (!moved && Math.hypot(x - downX, y - downY) < 3 * dp && gesture != STROKE && gesture != SAMPLE) return;
         moved = true;
         float dx = (x - downX) / scale, dy = (y - downY) / scale;
         Doc.Layer l = selection();
@@ -521,13 +481,6 @@ final class EditorView extends View {
         switch (gesture) {
             case SAMPLE:
                 sample(x, y);
-                return;
-            case MARK:
-                for (int i = 0; i < e.getHistorySize(); i++) {
-                    stroke.pts.add(new float[]{docX(e.getHistoricalX(i)), docY(e.getHistoricalY(i))});
-                }
-                stroke.pts.add(new float[]{docX(x), docY(y)});
-                invalidate();
                 return;
             case STROKE:
                 for (int i = 0; i < e.getHistorySize(); i++) {
@@ -615,7 +568,6 @@ final class EditorView extends View {
     }
 
     private void pinchStart(MotionEvent e) {
-        if (gesture == MARK) marks.remove(marks.size() - 1);    // second finger: zooming, not marking
         if (gesture == STROKE && before != null) {      // second finger: it was a zoom, not a line
             doc = before;
             before = null;
