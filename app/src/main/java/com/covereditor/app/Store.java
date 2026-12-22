@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ColorSpace;
 import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Environment;
@@ -75,6 +76,43 @@ final class Store {
         img.source = copy;
         img.mime = o.outMimeType == null ? "image/png" : o.outMimeType;
         return img;
+    }
+
+    /** Deletes the large AI model that older versions unpacked onto the phone. */
+    static void removeOldModel(Context c) {
+        File dir = new File(c.getFilesDir(), "models");
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) f.delete();
+        dir.delete();
+    }
+
+    /** A copy of the picture without the Gemini star, or null if the corner does not hold one. */
+    static Doc.Img removeWatermark(Doc.Img img) throws IOException {
+        int w = img.width(), h = img.height();
+        int n = Watermark.size(w, h), margin = Watermark.margin(w, h);
+        if (w < n + margin || h < n + margin) return null;
+
+        // the box in the upright picture, moved to where those pixels are stored (EXIF rotation)
+        Matrix toStored = new Matrix();
+        img.upright().invert(toStored);
+        RectF box = new RectF(w - margin - n, h - margin - n, w - margin, h - margin);
+        toStored.mapRect(box);
+        int left = Math.round(box.left), top = Math.round(box.top);
+
+        // the star looks the same turned or mirrored, so the mask needs no rotating
+        int[] px = new int[n * n];
+        img.bmp.getPixels(px, 0, n, left, top, n, n);
+        float[] mask = Watermark.mask(n);
+        if (!Watermark.present(px, mask, n)) return null;
+        Watermark.remove(px, mask);
+
+        Bitmap.Config config = img.bmp.getConfig() == null ? Bitmap.Config.ARGB_8888 : img.bmp.getConfig();
+        Bitmap out = img.bmp.copy(config, true);
+        if (out == null) throw new IOException("Not enough memory for a picture this large");
+        out.setPixels(px, 0, n, left, top, n, n);
+        Doc.Img clean = new Doc.Img(out, img.orientation);
+        clean.mime = img.mime;          // no source file: this can no longer be saved as the original
+        return clean;
     }
 
     static String importFont(Context c, Uri uri) throws IOException {
