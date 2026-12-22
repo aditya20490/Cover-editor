@@ -17,7 +17,7 @@ import java.util.ArrayList;
 /** The project: canvas size, layers, and the one drawing routine used by both screen and export. */
 final class Doc {
 
-    /** A decoded picture. The pixels are never modified. */
+    /** A decoded picture. Its pixels are never modified; removing a watermark makes a new Img. */
     static final class Img {
         final Bitmap bmp;
         final int orientation;      // EXIF orientation 1..8
@@ -84,7 +84,7 @@ final class Doc {
         }
     }
 
-    static final int IMAGE = 0, TEXT = 1, DOODLE = 2, HEAL = 3;
+    static final int IMAGE = 0, TEXT = 1, DOODLE = 2;
     private static int nextId = 1;
 
     static final class Layer {
@@ -141,7 +141,7 @@ final class Doc {
 
         /** Can be picked up and moved on the canvas. */
         boolean movable() {
-            return !base && type != DOODLE && type != HEAL;
+            return !base && type != DOODLE;
         }
 
         boolean adjusted() {
@@ -275,7 +275,7 @@ final class Doc {
             c.restore();
         }
         for (Layer l : layers) {
-            if (l.type == IMAGE || l.type == HEAL) drawImage(c, view, l);
+            if (l.type == IMAGE) drawImage(c, view, l);
             else if (l.type == TEXT) drawText(c, view, l);
             else drawDoodle(c, view, l);
         }
