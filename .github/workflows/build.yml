@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # Made once on the first run and saved in the repo, so that every
+      # later build has the same signature and installs as an update.
+      - name: Create signing key (first run only)
+        run: |
+          if [ ! -f signing/release.keystore ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/release.keystore -storetype PKCS12 \
+              -storepass covereditor -keypass covereditor -alias covereditor \
+              -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Cover Editor"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f signing/release.keystore
+            git commit -m "Add signing key"
+            git push
+          fi
+
+      - name: Download fonts
+        run: bash scripts/get_fonts.sh
+
+      - name: Build APK
+        run: gradle :app:assembleRelease -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk CoverEditor-1.${{ github.run_number }}.apk
+          gh release create "v1.${{ github.run_number }}" CoverEditor-1.${{ github.run_number }}.apk \
+            --title "Cover Editor 1.${{ github.run_number }}" \
+            --notes "Download the APK below and install it." \
+            --target "$(git rev-parse HEAD)"
