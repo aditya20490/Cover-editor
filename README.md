@@ -6,7 +6,7 @@ An Android photo editor that works at full resolution and saves without lossy co
 
 - **Photos:** open a photo or start a blank canvas, and add more photos on top.
 - **Text:** many fonts (plus your own .ttf / .otf), colour, outline, shadow, spacing and stretch.
-- **Erase:** AI inpainting with the LaMa model, running fully on the phone.
+- **Remove ✦:** one tap removes the visible Gemini star by reverse alpha blending. No AI model. Google's invisible SynthID mark stays in the picture.
 - **Crop:** free, fixed ratios, or an exact width and height in pixels.
 - **Split:** cut a picture into 2, 4, 8 or 16 parts and save each as its own PNG.
 - **Adjust:** brightness, contrast, saturation, warmth, opacity and filters.
@@ -18,7 +18,7 @@ An Android photo editor that works at full resolution and saves without lossy co
 - Imported photos are never resized.
 - Edited pictures are saved as lossless PNG.
 - An untouched photo can be saved byte for byte as the original file.
-- Limits: edited exports do not keep EXIF data, HDR or 16-bit photos can lose colour depth, and large erased areas can look softer than the rest.
+- Limits: edited exports do not keep EXIF data, HDR or 16-bit photos can lose colour depth, and compressed or resized pictures can keep a faint outline after Remove ✦.
 
 ## Build and install
 
@@ -30,7 +30,7 @@ Needs Android 10 or newer on a 64-bit (arm64) phone. Saved pictures go to `Pictu
 
 Keep the repository private and never delete `signing/release.keystore`. Without the same key, a new build will not install over the old app.
 
-The build downloads the fonts (Google Fonts) and the AI model ([Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX), Apache-2.0), so neither is stored in the repository.
+The build downloads the fonts (Google Fonts), so they are not stored in the repository.
 
 ## Project files
 
@@ -43,10 +43,10 @@ The build downloads the fonts (Google Fonts) and the AI model ([Carve/LaMa-ONNX]
 | `app/src/main/AndroidManifest.xml` | App declaration |
 | `app/src/main/res/` | Icon and theme |
 | `MainActivity.java` | Screens, tool panels, export |
-| `EditorView.java` | Canvas, touch gestures, crop, split and erase marks |
+| `EditorView.java` | Canvas, touch gestures, crop and split |
 | `Doc.java` | Layers and drawing (used by both screen and export) |
 | `Store.java` | Opening, saving and splitting files |
-| `Eraser.java` | AI erase |
+| `Watermark.java` | Draws the star mask and removes the watermark |
 | `Fonts.java` | Font loading |
 | `Ui.java` | Buttons, sliders, colour picker, icons |
 
