@@ -1,0 +1,344 @@
+package com.covereditor.app;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+/** Small building blocks so the screens stay short and look alike. */
+final class Ui {
+    static final int ACCENT = 0xff2f6bff, CARD = 0xff161618, DIM = 0xff9a9a9a;
+    static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+
+    interface IntValue { void set(int v); }
+
+    static int dp(Context c, float v) {
+        return Math.round(v * c.getResources().getDisplayMetrics().density);
+    }
+
+    static LinearLayout row(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    static LinearLayout column(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    static LinearLayout.LayoutParams weight(float w) {
+        return new LinearLayout.LayoutParams(0, WRAP, w);
+    }
+
+    static TextView label(Context c, String text, int sp, int color) {
+        TextView t = new TextView(c);
+        t.setText(text);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private static Drawable round(Context c, int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(c, 12));
+        return new RippleDrawable(ColorStateList.valueOf(0x40ffffff), g, null);
+    }
+
+    static TextView button(Context c, String text, boolean on, View.OnClickListener click) {
+        TextView t = label(c, text, 13, Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(c, 40));
+        t.setMinWidth(dp(c, 48));
+        t.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
+        t.setBackground(round(c, on ? ACCENT : CARD));
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    /** A button that repeats while held down. first runs once per press, before the first step. */
+    static TextView repeat(Context c, String text, final Runnable first, final Runnable step) {
+        final TextView t = button(c, text, false, null);
+        t.setTextSize(18);
+        final Runnable loop = new Runnable() {
+            @Override
+            public void run() {
+                step.run();
+                t.postDelayed(this, 60);
+            }
+        };
+        t.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+                v.setPressed(true);
+                first.run();
+                step.run();
+                t.postDelayed(loop, 350);
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                v.setPressed(false);
+                t.removeCallbacks(loop);
+            }
+            return true;
+        });
+        return t;
+    }
+
+    /** Buttons side by side, sharing the width. */
+    static LinearLayout bar(Context c, View... views) {
+        LinearLayout r = row(c);
+        for (View v : views) {
+            LinearLayout.LayoutParams p = weight(1);
+            p.setMargins(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
+            r.addView(v, p);
+        }
+        return r;
+    }
+
+    /** Buttons in a sideways-scrolling strip. */
+    static HorizontalScrollView strip(Context c, View... views) {
+        LinearLayout r = row(c);
+        for (View v : views) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(WRAP, WRAP);
+            p.setMargins(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
+            r.addView(v, p);
+        }
+        HorizontalScrollView s = new HorizontalScrollView(c);
+        s.setHorizontalScrollBarEnabled(false);
+        s.addView(r);
+        return s;
+    }
+
+    static LinearLayout slider(Context c, String name, final int min, int max, int value,
+                               final Runnable first, final IntValue change) {
+        LinearLayout r = row(c);
+        r.setPadding(dp(c, 6), dp(c, 2), dp(c, 6), dp(c, 2));
+        r.addView(label(c, name, 12, DIM), new LinearLayout.LayoutParams(dp(c, 80), WRAP));
+        SeekBar bar = new SeekBar(c);
+        bar.setMax(max - min);
+        bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        r.addView(bar, new LinearLayout.LayoutParams(0, dp(c, 36), 1));
+        final TextView num = label(c, String.valueOf(value), 12, Color.WHITE);
+        num.setGravity(Gravity.END);
+        r.addView(num, new LinearLayout.LayoutParams(dp(c, 44), WRAP));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                num.setText(String.valueOf(progress + min));
+                change.set(progress + min);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+                if (first != null) first.run();
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) { }
+        });
+        return r;
+    }
+
+    private static final int[] SWATCHES = {0xffffffff, 0xff000000, 0xffff3b30, 0xffff9500, 0xffffcc00,
+            0xff34c759, 0xff00c7be, 0xff2f6bff, 0xffaf52de, 0xffff2d92, 0xff8e8e93, 0xff8b5a2b};
+
+    static void colorDialog(final Context c, int initial, int picked, final IntValue done) {
+        final float[] hsv = new float[3];
+        Color.colorToHSV(initial, hsv);
+        LinearLayout box = column(c);
+        box.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), 0);
+        final View preview = new View(c);
+        box.addView(preview, new LinearLayout.LayoutParams(MATCH, dp(c, 40)));
+        final EditText hex = new EditText(c);
+        hex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        hex.setGravity(Gravity.CENTER);
+        hex.setSingleLine(true);
+
+        final Runnable show = () -> {
+            int col = Color.HSVToColor(hsv);
+            preview.setBackgroundColor(col);
+            hex.setText(String.format("#%06X", col & 0xffffff));
+        };
+        final SeekBar[] bars = new SeekBar[3];
+        final Runnable sync = () -> {
+            bars[0].setProgress(Math.round(hsv[0]));
+            bars[1].setProgress(Math.round(hsv[1] * 100));
+            bars[2].setProgress(Math.round(hsv[2] * 100));
+        };
+
+        View[] dots = new View[SWATCHES.length + 1];
+        for (int i = 0; i < dots.length; i++) {
+            final int col = i == 0 ? picked : SWATCHES[i - 1];
+            View v = new View(c);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(col);
+            g.setStroke(dp(c, i == 0 ? 3 : 1), i == 0 ? ACCENT : 0xff555555);
+            v.setBackground(g);
+            v.setLayoutParams(new ViewGroup.LayoutParams(dp(c, 34), dp(c, 34)));
+            v.setOnClickListener(x -> {
+                Color.colorToHSV(col, hsv);
+                sync.run();
+                show.run();
+            });
+            dots[i] = v;
+        }
+        HorizontalScrollView s = new HorizontalScrollView(c);
+        LinearLayout r = row(c);
+        for (View v : dots) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34));
+            p.setMargins(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 8));
+            r.addView(v, p);
+        }
+        s.addView(r);
+        box.addView(s);
+
+        String[] names = {"Hue", "Strength", "Light"};
+        int[] max = {360, 100, 100};
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            LinearLayout line = slider(c, names[i], 0, max[i], 0, null, v -> {
+                hsv[k] = k == 0 ? v : v / 100f;
+                show.run();
+            });
+            bars[i] = (SeekBar) line.getChildAt(1);
+            line.removeViewAt(2);
+            box.addView(line);
+        }
+        box.addView(hex);
+        sync.run();
+        show.run();
+
+        new AlertDialog.Builder(c)
+                .setTitle("Colour")
+                .setView(box)
+                .setPositiveButton("Use", (d, w) -> {
+                    int col = Color.HSVToColor(hsv);
+                    try {
+                        String t = hex.getText().toString().trim();
+                        col = Color.parseColor(t.startsWith("#") ? t : "#" + t);
+                    } catch (IllegalArgumentException ignored) {
+                        // keep the slider colour
+                    }
+                    done.set(col | 0xff000000);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Line icons drawn in code on a 24 x 24 grid. */
+    static final class Icon extends Drawable {
+        private final String name;
+        private final int size;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Icon(Context c, String name, int color) {
+            this.name = name;
+            this.size = dp(c, 24);
+            p.setColor(color);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.8f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            setBounds(0, 0, size, size);
+        }
+
+        private static void line(Canvas c, Paint p, float... v) {
+            Path path = new Path();
+            path.moveTo(v[0], v[1]);
+            for (int i = 2; i + 1 < v.length; i += 2) path.lineTo(v[i], v[i + 1]);
+            c.drawPath(path, p);
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            c.save();
+            c.translate(getBounds().left, getBounds().top);
+            c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+            switch (name) {
+                case "photo":
+                    c.drawRoundRect(3, 4, 21, 20, 2, 2, p);
+                    line(c, p, 4, 18, 9, 12, 13, 16, 16, 13, 20, 18);
+                    c.drawCircle(15.5f, 8.5f, 1.5f, p);
+                    break;
+                case "text":
+                    line(c, p, 5, 7, 5, 5, 19, 5, 19, 7);
+                    line(c, p, 12, 5, 12, 19);
+                    line(c, p, 9, 19, 15, 19);
+                    break;
+                case "adjust":
+                    for (int i = 0; i < 3; i++) {
+                        float y = 6 + i * 6, x = i == 1 ? 8 : 15;
+                        line(c, p, 3, y, 21, y);
+                        c.drawCircle(x, y, 2.2f, p);
+                    }
+                    break;
+                case "crop":
+                    line(c, p, 6, 2, 6, 18, 22, 18);
+                    line(c, p, 2, 6, 18, 6, 18, 22);
+                    break;
+                case "draw":
+                    line(c, p, 4, 20, 5, 15, 16, 4, 20, 8, 9, 19, 4, 20);
+                    break;
+                case "pick":
+                    line(c, p, 3, 21, 5, 19, 5, 16, 13, 8, 16, 11, 8, 19, 5, 19);
+                    line(c, p, 11, 6, 18, 13);
+                    c.drawCircle(17.5f, 6.5f, 2.8f, p);
+                    break;
+                case "layers":
+                    line(c, p, 12, 3, 21, 8, 12, 13, 3, 8, 12, 3);
+                    line(c, p, 3, 13, 12, 18, 21, 13);
+                    break;
+                case "canvas":
+                    c.drawRoundRect(4, 9, 15, 20, 1, 1, p);
+                    line(c, p, 9, 4, 17, 4, 20, 7, 20, 14);
+                    line(c, p, 17, 12, 20, 15, 23, 12);
+                    break;
+                case "undo":
+                    line(c, p, 9, 5, 4, 10, 9, 15);
+                    line(c, p, 4, 10, 15, 10, 19, 12, 20, 16, 19, 19);
+                    break;
+                case "redo":
+                    line(c, p, 15, 5, 20, 10, 15, 15);
+                    line(c, p, 20, 10, 9, 10, 5, 12, 4, 16, 5, 19);
+                    break;
+                case "new":
+                    line(c, p, 12, 5, 12, 19);
+                    line(c, p, 5, 12, 19, 12);
+                    break;
+                default:
+                    break;
+            }
+            c.restore();
+        }
+
+        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter f) { p.setColorFilter(f); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+    }
+}
