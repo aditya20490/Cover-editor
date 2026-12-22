@@ -84,7 +84,7 @@ final class Doc {
         }
     }
 
-    static final int IMAGE = 0, TEXT = 1, DOODLE = 2;
+    static final int IMAGE = 0, TEXT = 1, DOODLE = 2, HEAL = 3;
     private static int nextId = 1;
 
     static final class Layer {
@@ -137,6 +137,11 @@ final class Doc {
             l.id = nextId++;
             l.base = false;
             return l;
+        }
+
+        /** Can be picked up and moved on the canvas. */
+        boolean movable() {
+            return !base && type != DOODLE && type != HEAL;
         }
 
         boolean adjusted() {
@@ -270,7 +275,7 @@ final class Doc {
             c.restore();
         }
         for (Layer l : layers) {
-            if (l.type == IMAGE) drawImage(c, view, l);
+            if (l.type == IMAGE || l.type == HEAL) drawImage(c, view, l);
             else if (l.type == TEXT) drawText(c, view, l);
             else drawDoodle(c, view, l);
         }
