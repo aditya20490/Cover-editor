@@ -19,10 +19,6 @@ android {
         }
     }
 
-    androidResources {
-        noCompress 'onnx'
-    }
-
     signingConfigs {
         release {
             storeFile rootProject.file('signing/release.keystore')
@@ -48,8 +44,4 @@ android {
         checkReleaseBuilds false
         abortOnError false
     }
-}
-
-dependencies {
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.27.0'
 }
