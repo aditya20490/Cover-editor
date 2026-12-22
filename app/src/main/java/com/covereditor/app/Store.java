@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
@@ -107,20 +108,22 @@ final class Store {
         return out;
     }
 
-    /** Saves to Pictures/CoverEditor. original = copy the imported file byte for byte. */
-    static Saved export(Context c, Doc d, boolean original) throws IOException {
-        Saved s = new Saved();
-        s.mime = original ? d.layers.get(0).img.mime : "image/png";
-        String ext = s.mime.equals("image/jpeg") ? "jpg" : s.mime.substring(s.mime.indexOf('/') + 1);
-        s.name = "cover_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "." + ext;
+    private static String stamp() {
+        return new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+    }
 
-        Bitmap flat = original ? null : flatten(d);
+    /** Creates one file in the gallery. Writes either the bitmap as PNG or the original file's bytes. */
+    private static Saved write(Context c, String folder, String name, String mime,
+                               Bitmap picture, File original) throws IOException {
+        Saved s = new Saved();
+        s.name = name;
+        s.mime = mime;
 
         ContentResolver r = c.getContentResolver();
         ContentValues v = new ContentValues();
-        v.put(MediaStore.MediaColumns.DISPLAY_NAME, s.name);
-        v.put(MediaStore.MediaColumns.MIME_TYPE, s.mime);
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CoverEditor");
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
         s.uri = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         if (s.uri == null) throw new IOException("The phone refused to create the file");
@@ -128,17 +131,16 @@ final class Store {
         boolean ok = false;
         try (OutputStream out = r.openOutputStream(s.uri)) {
             if (out == null) throw new IOException("Cannot write the file");
-            if (original) {
-                try (InputStream in = new FileInputStream(d.layers.get(0).img.source)) {
+            if (original != null) {
+                try (InputStream in = new FileInputStream(original)) {
                     pipe(in, out);
                 }
-            } else if (!flat.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+            } else if (!picture.compress(Bitmap.CompressFormat.PNG, 100, out)) {
                 throw new IOException("Could not write the PNG");
             }
             ok = true;
         } finally {
             if (!ok) r.delete(s.uri, null, null);
-            if (flat != null) flat.recycle();
         }
 
         ContentValues done = new ContentValues();
@@ -148,5 +150,47 @@ final class Store {
             if (q != null && q.moveToFirst()) s.bytes = q.getLong(0);
         }
         return s;
+    }
+
+    /** Saves to Pictures/CoverEditor. original = copy the imported file byte for byte. */
+    static Saved export(Context c, Doc d, boolean original) throws IOException {
+        String mime = original ? d.layers.get(0).img.mime : "image/png";
+        String ext = mime.equals("image/jpeg") ? "jpg" : mime.substring(mime.indexOf('/') + 1);
+        Bitmap flat = original ? null : flatten(d);
+        try {
+            return write(c, Environment.DIRECTORY_PICTURES + "/CoverEditor", "cover_" + stamp() + "." + ext,
+                    mime, flat, original ? d.layers.get(0).img.source : null);
+        } finally {
+            if (flat != null) flat.recycle();
+        }
+    }
+
+    /**
+     * Cuts the picture into cols x rows PNG files, numbered left to right, top to bottom.
+     * Every pixel lands in exactly one part. Returns the folder name.
+     */
+    static String split(Context c, Doc d, int cols, int rows) throws IOException {
+        String folder = "split_" + stamp();
+        String path = Environment.DIRECTORY_PICTURES + "/CoverEditor/" + folder;
+        ArrayList<Uri> made = new ArrayList<>();
+        Bitmap flat = flatten(d);
+        boolean ok = false;
+        try {
+            for (int row = 0; row < rows; row++) {
+                int top = (int) ((long) d.h * row / rows), bottom = (int) ((long) d.h * (row + 1) / rows);
+                for (int col = 0; col < cols; col++) {
+                    int left = (int) ((long) d.w * col / cols), right = (int) ((long) d.w * (col + 1) / cols);
+                    Bitmap part = Bitmap.createBitmap(flat, left, top, right - left, bottom - top);
+                    String name = String.format(Locale.US, "part_%02d.png", row * cols + col + 1);
+                    made.add(write(c, path, name, "image/png", part, null).uri);
+                    part.recycle();
+                }
+            }
+            ok = true;
+        } finally {
+            flat.recycle();
+            if (!ok) for (Uri u : made) c.getContentResolver().delete(u, null, null);
+        }
+        return folder;
     }
 }
