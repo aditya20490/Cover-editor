@@ -46,6 +46,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         super.onCreate(state);
         Fonts.init(this);
         Store.clearImports(this);
+        Store.removeOldModel(this);
         buildScreen();
         showHome(true);
     }
@@ -161,7 +162,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void buildTools() {
         tools.removeAllViews();
-        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"erase", "Erase"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
+        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"erase", "Remove ✦"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
                 {"draw", "Draw"}, {"pick", "Picker"}, {"layers", "Layers"}, {"canvas", "Canvas"}};
         for (String[] item : list) {
             final String id = item[0];
@@ -186,13 +187,17 @@ public class MainActivity extends Activity implements EditorView.Listener {
             addText();
             return;
         }
+        if (id.equals("erase")) {
+            closeTool();
+            removeWatermark();
+            return;
+        }
         if (id.equals(tool)) {
             closeTool();
             return;
         }
         tool = id;
         editor.mode = EditorView.MOVE;
-        editor.marks.clear();
         if (id.equals("crop")) {
             editor.select(-1);
             tool = id;
@@ -200,11 +205,6 @@ public class MainActivity extends Activity implements EditorView.Listener {
             editor.cropRatio = 0;
             editor.resetCrop();
             editor.canvasResized();
-        } else if (id.equals("erase")) {
-            editor.select(-1);
-            tool = id;
-            editor.mode = EditorView.ERASE;
-            editor.markSize = Math.max(8, Math.round(Math.max(editor.doc.w, editor.doc.h) / 40f));
         } else if (id.equals("split")) {
             editor.select(-1);
             tool = id;
@@ -224,7 +224,6 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private void closeTool() {
         tool = "";
         editor.mode = EditorView.MOVE;
-        editor.marks.clear();
         editor.refresh();
         buildPanel();
     }
@@ -239,7 +238,6 @@ public class MainActivity extends Activity implements EditorView.Listener {
         switch (tool) {
             case "crop": cropPanel(); break;
             case "split": splitPanel(); break;
-            case "erase": erasePanel(); break;
             case "draw": drawPanel(); break;
             case "pick": pickPanel(); break;
             case "layers": layersPanel(); break;
@@ -676,49 +674,29 @@ public class MainActivity extends Activity implements EditorView.Listener {
         });
     }
 
-    private void erasePanel() {
-        add(Ui.slider(this, "Brush", 4, brushMax(), Math.round(editor.markSize), null,
-                v -> editor.markSize = v));
-        add(Ui.bar(this,
-                act("Undo mark", false, () -> {
-                    if (!editor.marks.isEmpty()) editor.marks.remove(editor.marks.size() - 1);
-                    editor.invalidate();
-                }),
-                act("Clear", false, () -> {
-                    editor.marks.clear();
-                    editor.invalidate();
-                }),
-                act("Erase", true, this::erase),
-                act("Done", false, this::closeTool)));
-        TextView tip = Ui.label(this, "Paint over what should go, then tap Erase. Two fingers zoom.", 11, Ui.DIM);
-        tip.setGravity(Gravity.CENTER);
-        add(tip);
-    }
-
-    private void erase() {
-        if (editor.marks.isEmpty()) {
-            toast("Paint over something first");
+    /** One tap: takes the Gemini star off the selected photo, or off the first one. */
+    private void removeWatermark() {
+        Doc.Layer target = adjustTarget();
+        if (target == null) {
+            toast("Add a photo first");
             return;
         }
-        final Doc copy = editor.doc.copy();
-        final ArrayList<Doc.Stroke> marks = new ArrayList<>(editor.marks);
-        busy("AI is erasing… large areas take longer", () -> {
-            List<Eraser.Patch> patches = Eraser.run(this, copy, marks);
+        final int id = target.id;
+        final Doc.Img before = target.img;
+        busy("Removing the watermark…", () -> {
+            Doc.Img clean = Store.removeWatermark(before);
             return () -> {
-                if (patches.isEmpty()) return;
-                editor.checkpoint();
-                for (Eraser.Patch p : patches) {
-                    Doc.Layer l = new Doc.Layer(Doc.HEAL);
-                    l.img = new Doc.Img(p.bmp, 1);
-                    l.w = p.bmp.getWidth();
-                    l.h = p.bmp.getHeight();
-                    l.cx = p.x + l.w / 2;
-                    l.cy = p.y + l.h / 2;
-                    editor.doc.layers.add(l);
+                Doc.Layer l = editor.doc == null ? null : editor.doc.byId(id);
+                if (l == null || l.img != before) return;
+                if (clean == null) {
+                    toast("No star found in the bottom-right corner. Nothing changed.");
+                    return;
                 }
-                editor.marks.clear();
+                editor.checkpoint();
+                l.img = clean;
                 editor.refresh();
                 onChanged();
+                toast("Watermark removed. Undo brings it back.");
             };
         });
     }
@@ -764,7 +742,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
             Doc.Layer l = list.get(i);
             String name = l.base ? "Base photo" : l.type == Doc.IMAGE ? "Photo " + l.img.width() + "×" + l.img.height()
                     : l.type == Doc.TEXT ? "Text: " + l.text.replace('\n', ' ')
-                    : l.type == Doc.HEAL ? "Erased area" : "Doodle";
+                    : "Doodle";
             if (name.length() > 28) name = name.substring(0, 28) + "…";
             TextView open = act(name, l.id == editor.selected, () -> {
                 if (l.base) {
@@ -820,7 +798,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     @Override
     public void onSelection() {
-        if (tool.equals("crop") || tool.equals("draw") || tool.equals("erase")) {
+        if (tool.equals("crop") || tool.equals("draw")) {
             if (editor.mode == EditorView.MOVE) tool = "";
         } else {
             Doc.Layer l = editor.selection();
