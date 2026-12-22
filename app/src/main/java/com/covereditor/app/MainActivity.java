@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -129,7 +130,10 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
         tools = Ui.row(this);
         tools.setPadding(0, dp(4), 0, dp(6));
-        workspace.addView(tools);
+        HorizontalScrollView toolScroll = new HorizontalScrollView(this);
+        toolScroll.setHorizontalScrollBarEnabled(false);
+        toolScroll.addView(tools);
+        workspace.addView(toolScroll);
 
         root.addView(home);
         root.addView(workspace);
@@ -157,7 +161,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void buildTools() {
         tools.removeAllViews();
-        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
+        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"erase", "Erase"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
                 {"draw", "Draw"}, {"pick", "Picker"}, {"layers", "Layers"}, {"canvas", "Canvas"}};
         for (String[] item : list) {
             final String id = item[0];
@@ -168,7 +172,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
             t.setCompoundDrawablePadding(dp(3));
             t.setCompoundDrawables(null, new Ui.Icon(this, id, on ? Ui.ACCENT : 0xffcfcfcf), null, null);
             t.setOnClickListener(v -> openTool(id));
-            tools.addView(t, Ui.weight(1));
+            tools.addView(t, new LinearLayout.LayoutParams(dp(58), Ui.WRAP));
         }
     }
 
@@ -188,6 +192,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         }
         tool = id;
         editor.mode = EditorView.MOVE;
+        editor.marks.clear();
         if (id.equals("crop")) {
             editor.select(-1);
             tool = id;
@@ -195,6 +200,11 @@ public class MainActivity extends Activity implements EditorView.Listener {
             editor.cropRatio = 0;
             editor.resetCrop();
             editor.canvasResized();
+        } else if (id.equals("erase")) {
+            editor.select(-1);
+            tool = id;
+            editor.mode = EditorView.ERASE;
+            editor.markSize = Math.max(8, Math.round(Math.max(editor.doc.w, editor.doc.h) / 40f));
         } else if (id.equals("split")) {
             editor.select(-1);
             tool = id;
@@ -214,6 +224,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private void closeTool() {
         tool = "";
         editor.mode = EditorView.MOVE;
+        editor.marks.clear();
         editor.refresh();
         buildPanel();
     }
@@ -228,6 +239,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         switch (tool) {
             case "crop": cropPanel(); break;
             case "split": splitPanel(); break;
+            case "erase": erasePanel(); break;
             case "draw": drawPanel(); break;
             case "pick": pickPanel(); break;
             case "layers": layersPanel(); break;
@@ -235,7 +247,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
             case "adjust": adjustPanel(adjustTarget()); break;
             default:
                 Doc.Layer l = editor.selection();
-                if (l != null && l.type != Doc.DOODLE && !l.base) layerPanel(l);
+                if (l != null && l.movable()) layerPanel(l);
                 break;
         }
         onChanged();
@@ -664,6 +676,53 @@ public class MainActivity extends Activity implements EditorView.Listener {
         });
     }
 
+    private void erasePanel() {
+        add(Ui.slider(this, "Brush", 4, brushMax(), Math.round(editor.markSize), null,
+                v -> editor.markSize = v));
+        add(Ui.bar(this,
+                act("Undo mark", false, () -> {
+                    if (!editor.marks.isEmpty()) editor.marks.remove(editor.marks.size() - 1);
+                    editor.invalidate();
+                }),
+                act("Clear", false, () -> {
+                    editor.marks.clear();
+                    editor.invalidate();
+                }),
+                act("Erase", true, this::erase),
+                act("Done", false, this::closeTool)));
+        TextView tip = Ui.label(this, "Paint over what should go, then tap Erase. Two fingers zoom.", 11, Ui.DIM);
+        tip.setGravity(Gravity.CENTER);
+        add(tip);
+    }
+
+    private void erase() {
+        if (editor.marks.isEmpty()) {
+            toast("Paint over something first");
+            return;
+        }
+        final Doc copy = editor.doc.copy();
+        final ArrayList<Doc.Stroke> marks = new ArrayList<>(editor.marks);
+        busy("AI is erasing… large areas take longer", () -> {
+            List<Eraser.Patch> patches = Eraser.run(this, copy, marks);
+            return () -> {
+                if (patches.isEmpty()) return;
+                editor.checkpoint();
+                for (Eraser.Patch p : patches) {
+                    Doc.Layer l = new Doc.Layer(Doc.HEAL);
+                    l.img = new Doc.Img(p.bmp, 1);
+                    l.w = p.bmp.getWidth();
+                    l.h = p.bmp.getHeight();
+                    l.cx = p.x + l.w / 2;
+                    l.cy = p.y + l.h / 2;
+                    editor.doc.layers.add(l);
+                }
+                editor.marks.clear();
+                editor.refresh();
+                onChanged();
+            };
+        });
+    }
+
     private int brushMax() { return Math.max(100, Math.max(editor.doc.w, editor.doc.h) / 8); }
 
     private void drawPanel() {
@@ -704,13 +763,14 @@ public class MainActivity extends Activity implements EditorView.Listener {
         for (int i = list.size() - 1; i >= 0; i--) {
             Doc.Layer l = list.get(i);
             String name = l.base ? "Base photo" : l.type == Doc.IMAGE ? "Photo " + l.img.width() + "×" + l.img.height()
-                    : l.type == Doc.TEXT ? "Text: " + l.text.replace('\n', ' ') : "Doodle";
+                    : l.type == Doc.TEXT ? "Text: " + l.text.replace('\n', ' ')
+                    : l.type == Doc.HEAL ? "Erased area" : "Doodle";
             if (name.length() > 28) name = name.substring(0, 28) + "…";
             TextView open = act(name, l.id == editor.selected, () -> {
                 if (l.base) {
                     tool = "adjust";
                     editor.select(l.id);
-                } else if (l.type != Doc.DOODLE) {
+                } else if (l.movable()) {
                     tool = "";
                     editor.select(l.id);
                 }
@@ -760,11 +820,11 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     @Override
     public void onSelection() {
-        if (tool.equals("crop") || tool.equals("draw")) {
+        if (tool.equals("crop") || tool.equals("draw") || tool.equals("erase")) {
             if (editor.mode == EditorView.MOVE) tool = "";
         } else {
             Doc.Layer l = editor.selection();
-            if (l != null && !l.base && (tool.equals("canvas")
+            if (l != null && l.movable() && (tool.equals("canvas")
                     || (tool.equals("adjust") && l.type != Doc.IMAGE))) tool = "";
         }
         buildPanel();
@@ -779,7 +839,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         Doc.Layer l = editor.selection();
         if (editor.mode == EditorView.CROP) {
             s = "Crop " + Math.round(editor.crop.width()) + "×" + Math.round(editor.crop.height()) + "px";
-        } else if (l != null && !l.base && l.type != Doc.DOODLE) {
+        } else if (l != null && l.movable()) {
             s = Math.round(l.w) + "×" + Math.round(l.h) + "px   at " + Math.round(l.cx - l.w / 2) + ", "
                     + Math.round(l.cy - l.h / 2) + "   " + l.rot + "°";
         }
