@@ -312,6 +312,11 @@ final class Ui {
                     line(c, p, 12, 3, 21, 8, 12, 13, 3, 8, 12, 3);
                     line(c, p, 3, 13, 12, 18, 21, 13);
                     break;
+                case "split":
+                    c.drawRoundRect(3, 3, 21, 21, 2, 2, p);
+                    line(c, p, 12, 3, 12, 21);
+                    line(c, p, 3, 12, 21, 12);
+                    break;
                 case "canvas":
                     c.drawRoundRect(4, 9, 15, 20, 1, 1, p);
                     line(c, p, 9, 4, 17, 4, 20, 7, 20, 14);
