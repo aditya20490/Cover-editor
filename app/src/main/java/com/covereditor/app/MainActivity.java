@@ -37,7 +37,8 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private String tool = "";           // open tool panel
     private String tab = "Move";        // tab for the selected layer
     private float stepPx = 5, stepDeg = 0.5f, stepStretch = 1;
-    private EditText textBox;
+    private EditText cropW, cropH;
+    private boolean typingCrop, fillingCrop;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -156,7 +157,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void buildTools() {
         tools.removeAllViews();
-        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"adjust", "Adjust"}, {"crop", "Crop"},
+        String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
                 {"draw", "Draw"}, {"pick", "Picker"}, {"layers", "Layers"}, {"canvas", "Canvas"}};
         for (String[] item : list) {
             final String id = item[0];
@@ -194,6 +195,10 @@ public class MainActivity extends Activity implements EditorView.Listener {
             editor.cropRatio = 0;
             editor.resetCrop();
             editor.canvasResized();
+        } else if (id.equals("split")) {
+            editor.select(-1);
+            tool = id;
+            editor.mode = EditorView.SPLIT;
         } else if (id.equals("draw")) {
             editor.select(-1);
             tool = id;
@@ -216,12 +221,13 @@ public class MainActivity extends Activity implements EditorView.Listener {
     // ================================================================ panels
 
     private void buildPanel() {
-        textBox = null;
+        cropW = cropH = null;
         panel.removeAllViews();
         buildTools();
         if (editor.doc == null) return;
         switch (tool) {
             case "crop": cropPanel(); break;
+            case "split": splitPanel(); break;
             case "draw": drawPanel(); break;
             case "pick": pickPanel(); break;
             case "layers": layersPanel(); break;
@@ -344,7 +350,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void textTab(Doc.Layer l) {
         final int id = l.id;
-        textBox = new EditText(this);
+        EditText textBox = new EditText(this);
         textBox.setText(l.text);
         textBox.setTextColor(Color.WHITE);
         textBox.setHint("Type your text");
@@ -536,12 +542,126 @@ public class MainActivity extends Activity implements EditorView.Listener {
             });
         }
         add(Ui.strip(this, v));
+
+        cropW = pixelBox(Math.round(editor.crop.width()));
+        cropH = pixelBox(Math.round(editor.crop.height()));
+        LinearLayout sizes = Ui.row(this);
+        sizes.addView(Ui.label(this, "Width", 12, Ui.DIM));
+        sizes.addView(cropW, Ui.weight(1));
+        sizes.addView(Ui.label(this, "  Height", 12, Ui.DIM));
+        sizes.addView(cropH, Ui.weight(1));
+        sizes.addView(Ui.label(this, "px", 12, Ui.DIM));
+        add(sizes);
+
         add(Ui.bar(this,
                 act("Cancel", false, this::closeTool),
                 act("Apply", true, () -> {
                     editor.applyCrop();
                     closeTool();
                 })));
+    }
+
+    private EditText pixelBox(int value) {
+        EditText box = new EditText(this);
+        box.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.setSingleLine(true);
+        box.setTextSize(15);
+        box.setTextColor(Color.WHITE);
+        box.setGravity(Gravity.CENTER);
+        box.setSelectAllOnFocus(true);
+        box.setText(String.valueOf(value));
+        box.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (!fillingCrop) typedCrop();
+            }
+        });
+        return box;
+    }
+
+    private static int number(EditText box, int otherwise) {
+        try {
+            int n = Integer.parseInt(box.getText().toString().trim());
+            return n > 0 ? n : otherwise;
+        } catch (NumberFormatException e) {
+            return otherwise;       // empty or too long while typing
+        }
+    }
+
+    /** The crop box follows the numbers as they are typed. Sizes above the picture stop at its edge. */
+    private void typedCrop() {
+        if (cropW == null || cropH == null) return;
+        typingCrop = true;
+        editor.setCropSize(number(cropW, Math.round(editor.crop.width())),
+                number(cropH, Math.round(editor.crop.height())));
+        typingCrop = false;
+    }
+
+    private void showCropSize() {
+        if (cropW == null || cropH == null || typingCrop) return;
+        fillingCrop = true;
+        cropW.setText(String.valueOf(Math.round(editor.crop.width())));
+        cropH.setText(String.valueOf(Math.round(editor.crop.height())));
+        fillingCrop = false;
+    }
+
+    private void splitPanel() {
+        final int parts = editor.splitCols * editor.splitRows;
+        View[] counts = new View[5];
+        counts[0] = Ui.label(this, "Parts", 11, Ui.DIM);
+        int[][] first = {{2, 1}, {2, 2}, {4, 2}, {4, 4}};
+        for (int i = 0; i < first.length; i++) {
+            final int[] g = first[i];
+            counts[i + 1] = act(String.valueOf(g[0] * g[1]), parts == g[0] * g[1], () -> setGrid(g[0], g[1]));
+        }
+        add(Ui.strip(this, counts));
+
+        ArrayList<View> layouts = new ArrayList<>();
+        layouts.add(Ui.label(this, "Across × down", 11, Ui.DIM));
+        for (int cols = parts; cols >= 1; cols /= 2) {
+            final int c = cols, r = parts / cols;
+            layouts.add(act(c + " × " + r, editor.splitCols == c, () -> setGrid(c, r)));
+        }
+        add(Ui.strip(this, layouts.toArray(new View[0])));
+
+        Doc d = editor.doc;
+        boolean fits = d.w >= editor.splitCols && d.h >= editor.splitRows;
+        String each = "Each part: " + range(d.w, editor.splitCols) + " × " + range(d.h, editor.splitRows) + " px";
+        TextView info = Ui.label(this, fits ? each : "The picture is too small for this", 12, Ui.DIM);
+        info.setGravity(Gravity.CENTER);
+        add(info);
+
+        add(Ui.bar(this,
+                act("Close", false, this::closeTool),
+                act("Save all " + parts + " parts", true, () -> {
+                    if (fits) saveParts();
+                })));
+    }
+
+    private static String range(int length, int n) {
+        return length % n == 0 ? String.valueOf(length / n) : (length / n) + "–" + (length / n + 1);
+    }
+
+    private void setGrid(int cols, int rows) {
+        editor.splitCols = cols;
+        editor.splitRows = rows;
+        editor.refresh();
+        buildPanel();
+    }
+
+    private void saveParts() {
+        final Doc copy = editor.doc.copy();
+        final int cols = editor.splitCols, rows = editor.splitRows;
+        busy("Saving " + cols * rows + " parts at full resolution…", () -> {
+            String folder = Store.split(this, copy, cols, rows);
+            return () -> {
+                editor.unsaved = false;
+                toast("Saved " + cols * rows + " PNGs to Pictures/CoverEditor/" + folder);
+            };
+        });
     }
 
     private int brushMax() { return Math.max(100, Math.max(editor.doc.w, editor.doc.h) / 8); }
@@ -664,6 +784,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
                     + Math.round(l.cy - l.h / 2) + "   " + l.rot + "°";
         }
         status.setText(s);
+        if (editor.mode == EditorView.CROP) showCropSize();
     }
 
     @Override
