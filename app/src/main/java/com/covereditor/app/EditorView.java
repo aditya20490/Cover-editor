@@ -16,7 +16,7 @@ import java.util.ArrayDeque;
 /** The canvas on screen: zoom, selection handles, dragging, crop box, drawing and eyedropper. */
 final class EditorView extends View {
 
-    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3;
+    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3, SPLIT = 4;
 
     interface Listener {
         void onSelection();
@@ -39,6 +39,9 @@ final class EditorView extends View {
     // crop box in canvas pixels
     final RectF crop = new RectF();
     float cropRatio;
+
+    // split grid
+    int splitCols = 2, splitRows = 2;
 
     private final ArrayDeque<Doc> undo = new ArrayDeque<>();
     private final ArrayDeque<Doc> redo = new ArrayDeque<>();
@@ -195,6 +198,7 @@ final class EditorView extends View {
         c.drawBitmap(buffer, 0, 0, null);
 
         if (mode == CROP) drawCrop(c);
+        else if (mode == SPLIT) drawSplit(c);
         else if (mode == MOVE) drawSelection(c);
     }
 
@@ -245,6 +249,23 @@ final class EditorView extends View {
         for (int i = 0; i < 5; i++) c.drawCircle(p[i * 2], p[i * 2 + 1], 3 * dp, ui);
     }
 
+    private void drawSplit(Canvas c) {
+        float right = tx + doc.w * scale, bottom = ty + doc.h * scale;
+        ui.setStyle(Paint.Style.STROKE);
+        for (int pass = 0; pass < 2; pass++) {          // dark edge under a white line
+            ui.setStrokeWidth((pass == 0 ? 3 : 1.2f) * dp);
+            ui.setColor(pass == 0 ? 0xaa000000 : 0xffffffff);
+            for (int i = 1; i < splitCols; i++) {
+                float x = tx + (int) ((long) doc.w * i / splitCols) * scale;
+                c.drawLine(x, ty, x, bottom, ui);
+            }
+            for (int i = 1; i < splitRows; i++) {
+                float y = ty + (int) ((long) doc.h * i / splitRows) * scale;
+                c.drawLine(tx, y, right, y, ui);
+            }
+        }
+    }
+
     private RectF cropOnScreen() {
         return new RectF(tx + crop.left * scale, ty + crop.top * scale,
                 tx + crop.right * scale, ty + crop.bottom * scale);
@@ -284,6 +305,20 @@ final class EditorView extends View {
             else h = Math.round(w / cropRatio);
         }
         float x = Math.round((doc.w - w) / 2), y = Math.round((doc.h - h) / 2);
+        crop.set(x, y, x + w, y + h);
+        refresh();
+        if (listener != null) listener.onChanged();
+    }
+
+    /** Sets the crop box to an exact size in pixels, keeping it where it is as far as possible. */
+    void setCropSize(int w, int h) {
+        w = Math.max(1, Math.min(doc.w, w));
+        h = Math.max(1, Math.min(doc.h, h));
+        int x = Math.round((crop.left + crop.right - w) / 2);
+        int y = Math.round((crop.top + crop.bottom - h) / 2);
+        x = Math.max(0, Math.min(doc.w - w, x));
+        y = Math.max(0, Math.min(doc.h - h, y));
+        cropRatio = 0;
         crop.set(x, y, x + w, y + h);
         refresh();
         if (listener != null) listener.onChanged();
@@ -376,6 +411,8 @@ final class EditorView extends View {
             top.strokes.add(stroke);
             gesture = STROKE;
             refresh();
+        } else if (mode == SPLIT) {
+            gesture = PAN;
         } else if (mode == CROP) {
             RectF r = cropOnScreen();
             cropStart.set(crop);
