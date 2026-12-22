@@ -40,15 +40,6 @@ jobs:
       - name: Download fonts
         run: bash scripts/get_fonts.sh
 
-      - name: Download AI erase model (LaMa, Apache-2.0)
-        run: |
-          mkdir -p app/src/main/assets/models
-          curl -fL --retry 5 --retry-all-errors -o app/src/main/assets/models/lama.onnx \
-            https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx
-          size=$(stat -c%s app/src/main/assets/models/lama.onnx)
-          echo "Model size: $size bytes"
-          test "$size" -gt 150000000
-
       - name: Build APK
         run: gradle :app:assembleRelease -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
 
