@@ -321,9 +321,18 @@ final class Doc {
         boolean pixelZoom = view.mapRadius(1) >= 4;     // show real pixels when zoomed far in
         p.setFilterBitmap(!exact && !pixelZoom);
         p.setAntiAlias(!exact);
-        p.setAlpha(Math.round(l.alpha * 255));
         if (l.adjusted()) p.setColorFilter(new ColorMatrixColorFilter(colors(l)));
+         // brighter: screen the picture over itself. Black and white stay put, the middle tones lift.
+        boolean lift = l.brightness > 0;
+        if (lift && l.alpha < 1) c.saveLayerAlpha(null, Math.round(l.alpha * 255));
+        else p.setAlpha(Math.round(l.alpha * 255));
         c.drawBitmap(b, m, p);
+        if (lift) {
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+            p.setAlpha(Math.round((l.alpha < 1 ? 1 : l.alpha) * l.brightness * 2.55f));
+            c.drawBitmap(b, m, p);
+            if (l.alpha < 1) c.restore();
+        }
     }
 
     static ColorMatrix colors(Layer l) {
@@ -342,10 +351,11 @@ final class Doc {
         sat.setSaturation(1 + l.saturation / 100f);
         out.postConcat(sat);
         float k = 1 + l.contrast / 100f;
-        float t = 127.5f * (1 - k) + l.brightness * 1.27f;
-        float warm = l.warmth * 0.4f;
-        out.postConcat(new ColorMatrix(new float[]{k, 0, 0, 0, t + warm, 0, k, 0, 0, t,
-                0, 0, k, 0, t - warm, 0, 0, 0, 1, 0}));
+        float t = 127.5f * (1 - k);
+        float dim = 1 + Math.min(0, l.brightness) / 200f;     // darker: a gain, so black stays black
+        float warm = l.warmth * 0.0015f;
+        out.postConcat(new ColorMatrix(new float[]{k * dim * (1 + warm), 0, 0, 0, t, 0, k * dim, 0, 0, t,
+                0, 0, k * dim * (1 - warm), 0, t, 0, 0, 0, 1, 0}));
         return out;
     }
 
