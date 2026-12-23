@@ -86,30 +86,56 @@ final class Store {
         dir.delete();
     }
 
-    /** A copy of the picture without the Gemini star, or null if the corner does not hold one. */
+    /** A copy of the picture without the Gemini star, or null if no star was found. */
     static Doc.Img removeWatermark(Doc.Img img) throws IOException {
         int w = img.width(), h = img.height();
-        int n = Watermark.size(w, h), margin = Watermark.margin(w, h);
-        if (w < n + margin || h < n + margin) return null;
+        int rw = Math.min(w, Watermark.REGION), rh = Math.min(h, Watermark.REGION);
 
-        // the box in the upright picture, moved to where those pixels are stored (EXIF rotation)
+        // the bottom-right corner of the upright picture, moved to where those pixels are stored
         Matrix toStored = new Matrix();
         img.upright().invert(toStored);
-        RectF box = new RectF(w - margin - n, h - margin - n, w - margin, h - margin);
+        RectF box = new RectF(w - rw, h - rh, w, h);
         toStored.mapRect(box);
         int left = Math.round(box.left), top = Math.round(box.top);
+        int sw = Math.round(box.width()), sh = Math.round(box.height());
+        int[] stored = new int[sw * sh];
+        img.bmp.getPixels(stored, 0, sw, left, top, sw, sh);
 
-        // the star looks the same turned or mirrored, so the mask needs no rotating
-        int[] px = new int[n * n];
-        img.bmp.getPixels(px, 0, n, left, top, n, n);
-        float[] mask = Watermark.mask(n);
-        if (!Watermark.present(px, mask, n)) return null;
-        Watermark.remove(px, mask);
+        // turn the corner upright (EXIF rotation), remembering where each pixel came from
+        float[] v = new float[9];
+        toStored.getValues(v);
+        int[] px = new int[rw * rh], from = new int[rw * rh];
+        for (int y = 0; y < rh; y++) {
+            for (int x = 0; x < rw; x++) {
+                float ux = w - rw + x + 0.5f, uy = h - rh + y + 0.5f;
+                int sx = (int) Math.floor(v[0] * ux + v[1] * uy + v[2]) - left;
+                int sy = (int) Math.floor(v[3] * ux + v[4] * uy + v[5]) - top;
+                from[y * rw + x] = sy * sw + sx;
+                px[y * rw + x] = stored[sy * sw + sx];
+            }
+        }
+
+        Watermark.Hit hit = Watermark.find(px, rw, rh, Math.max(w, h));
+        if (hit == null) return null;
+        Watermark.remove(px, rw, hit);
+
+        // the smallest rectangle that holds every changed pixel: nothing else is written back
+        int x0 = sw, y0 = sh, x1 = -1, y1 = -1;
+        for (int i = 0; i < px.length; i++) {
+            int at = from[i];
+            if (px[i] == stored[at]) continue;
+            stored[at] = px[i];
+            x0 = Math.min(x0, at % sw);
+            x1 = Math.max(x1, at % sw);
+            y0 = Math.min(y0, at / sw);
+            y1 = Math.max(y1, at / sw);
+        }
+        if (x1 < 0) return null;
 
         Bitmap.Config config = img.bmp.getConfig() == null ? Bitmap.Config.ARGB_8888 : img.bmp.getConfig();
         Bitmap out = img.bmp.copy(config, true);
         if (out == null) throw new IOException("Not enough memory for a picture this large");
-        out.setPixels(px, 0, n, left, top, n, n);
+        out.setPixels(stored, y0 * sw + x0, sw, left + x0, top + y0, x1 - x0 + 1, y1 - y0 + 1);
         Doc.Img clean = new Doc.Img(out, img.orientation);
         clean.mime = img.mime;          // no source file: this can no longer be saved as the original
         return clean;
