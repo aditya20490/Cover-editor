@@ -14,8 +14,9 @@ import java.util.stream.Collectors;
  *
  * Stage 1 looks only at the places Gemini is known to put the star, all measured from the bottom
  * and right edges. Stage 2 runs only when stage 1 finds nothing (resized or cropped pictures) and
- * searches the bottom-right area for the star at any size. The strength of the star is measured
- * from the picture, because newer Gemini stars are fainter than old ones. Plain Java.
+ * searches the bottom-right area for the star at any size. findAt() runs the same search around a
+ * tapped spot. The strength of the star is measured from the picture, because newer Gemini stars are
+ * fainter than old ones. Plain Java.
  */
 final class Watermark {
 
@@ -60,9 +61,33 @@ final class Watermark {
      * whole picture. Returns null if there is no star.
      */
     static Hit find(int[] px, int w, int h, int longSide) {
-        float[] lum = new float[w * h];
-        for (int i = 0; i < lum.length; i++) lum[i] = light(px[i]);
+        float[] lum = lights(px);
+        Hit best = known(lum, w, h, longSide);
+        if (best == null) best = search(lum, w, h);
+        forget();
+        return best;
+    }
 
+    /** Stage 1 alone: quick, for looking at the other corners (turned so they are bottom-right). */
+    static Hit findKnown(int[] px, int w, int h, int longSide) {
+        Hit best = known(lights(px), w, h, longSide);
+        forget();
+        return best;
+    }
+
+    private static float[] lights(int[] px) {
+        float[] lum = new float[px.length];
+        for (int i = 0; i < lum.length; i++) lum[i] = light(px[i]);
+        return lum;
+    }
+
+    /** Drops the shapes of every size tried; they are not worth keeping in memory. */
+    private static void forget() {
+        masks.clear();
+        outlines.clear();
+    }
+
+    private static Hit known(float[] lum, int w, int h, int longSide) {
         Hit best = null;
         for (int[] layout : layouts(longSide)) {
             int n = layout[0], margin = layout[1];
@@ -76,9 +101,6 @@ final class Watermark {
             }
             if (hit != null && (best == null || hit.score() > best.score())) best = hit;
         }
-        if (best == null) best = search(lum, w, h);
-        masks.clear();                  // shapes of every size tried; not worth keeping in memory
-        outlines.clear();
         return best;
     }
 
@@ -108,6 +130,19 @@ final class Watermark {
         // one size per processor core at a time; the order of the results does not change
         List<Places> scanned = sizes.parallelStream().map(n -> scan(lum, w, h, n)).collect(Collectors.toList());
 
+        ArrayList<int[]> tries = tries(scanned);
+        List<Hit> hits = tries.parallelStream()
+                .map(c -> accept(lum, w, h, climb(lum, w, h, c, c[3] == 1), false))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        Hit best = null;
+        for (Hit hit : hits) if (best == null || better(lum, w, h, hit, best)) best = hit;
+        return best;
+    }
+
+    /** The best places of all sizes, grouped by size: {x, y, size, soft}. */
+    private static ArrayList<int[]> tries(List<Places> scanned) {
         Places[] bands = new Places[BANDS.length];
         for (int i = 0; i < bands.length; i++) bands[i] = new Places();
         for (Places one : scanned) {
@@ -118,22 +153,14 @@ final class Watermark {
                 bands[band].keep(c, one.scores.get(i));
             }
         }
-
-        ArrayList<int[]> tries = new ArrayList<>();         // {x, y, size, soft}
+        ArrayList<int[]> tries = new ArrayList<>();
         for (Places band : bands) {
             for (int[] c : band.places) {
                 tries.add(new int[]{c[0], c[1], c[2], 0});
                 if (c[2] >= 48) tries.add(new int[]{c[0], c[1], c[2], 1});
             }
         }
-        List<Hit> hits = tries.parallelStream()
-                .map(c -> accept(lum, w, h, climb(lum, w, h, c, c[3] == 1), false))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-
-        Hit best = null;
-        for (Hit hit : hits) if (best == null || better(lum, w, h, hit, best)) best = hit;
-        return best;
+        return tries;
     }
 
     /** The promising places for one star size. */
@@ -215,6 +242,69 @@ final class Watermark {
                 scores.set(worst, s);
             }
         }
+    }
+
+    // ---------------------------------------------------------------- tap to target
+
+    /** How far from the tapped point, in each direction, findAt() needs to see. */
+    static int tapWindow(int reach) { return Math.max(reach, 100) + 112; }
+
+    /**
+     * The same search, only for stars under or right next to a tapped point (tapX, tapY); reach is
+     * how many pixels a fingertip may be off. Because the user points at the spot, a fainter match
+     * is enough than in the blind search. Returns null if there is no star there.
+     */
+    static Hit findAt(int[] px, int w, int h, int tapX, int tapY, int reach) {
+        float[] lum = lights(px);
+        ArrayList<Integer> sizes = new ArrayList<>();
+        for (int n = MIN_STAR; n <= Math.min(MAX_STAR, Math.min(w, h)); n += Math.max(1, Math.round(n * 0.06f))) {
+            sizes.add(n);
+        }
+        List<Places> scanned = sizes.parallelStream()
+                .map(n -> scanAt(lum, w, h, n, tapX, tapY, reach))
+                .collect(Collectors.toList());
+
+        ArrayList<int[]> tries = tries(scanned);
+        List<Hit> hits = tries.parallelStream()
+                .map(c -> acceptAt(lum, w, h, climb(lum, w, h, c, c[3] == 1), tapX, tapY, reach))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        Hit best = null;
+        for (Hit hit : hits) if (best == null || better(lum, w, h, hit, best)) best = hit;
+        forget();
+        return best;
+    }
+
+    private static Places scanAt(float[] lum, int w, int h, int n, int tapX, int tapY, int reach) {
+        Places found = new Places();
+        float[] pts = outline(n, false);
+        int step = n < 80 ? 1 : 2;      // the area is small, so it can be looked at closely
+        int off = Math.max(reach, Math.round(n * 0.45f));       // of the star's centre from the tap
+        int x0 = Math.max(0, tapX - n / 2 - off), x1 = Math.min(w - n, tapX - n / 2 + off);
+        int y0 = Math.max(0, tapY - n / 2 - off), y1 = Math.min(h - n, tapY - n / 2 + off);
+        for (int y = y0; y <= y1; y += step) {
+            for (int x = x0; x <= x1; x += step) {
+                float s = quickScore(lum, w, h, x, y, pts, null);
+                if (s > 0.25f) found.keep(new int[]{x, y, n}, s);
+            }
+        }
+        return found;
+    }
+
+    private static Hit acceptAt(float[] lum, int w, int h, Hit hit, int tapX, int tapY, int reach) {
+        if (hit == null) return null;
+        double away = Math.hypot(hit.left + hit.side / 2.0 - tapX, hit.top + hit.side / 2.0 - tapY);
+        if (away > Math.max(reach, hit.size * 0.55)) return null;
+        if (hit.size < 36) {
+            if (hit.match < 0.9f || hit.fit < 0.42f || hit.worst < 0.15f) return null;
+        } else if (hit.match < 0.62f || hit.fit < 0.36f || (hit.match < 0.7f && hit.worst < 0.08f)) {
+            return null;
+        }
+        hit.strength = strength(patch(lum, w, h, hit));
+        if (hit.strength < 0.19f || hit.strength > 0.65f) return null;
+        hit.alpha = mask(hit.size, hit.alphaSoft);
+        return hit;
     }
 
     // ---------------------------------------------------------------- tests
