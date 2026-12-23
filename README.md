@@ -52,10 +52,19 @@ The build downloads the fonts (Google Fonts), so they are not stored in the repo
 
 Java files are in `app/src/main/java/com/covereditor/app/`.
 
-## Rules for future changes (people and AI assistants)
+## Rules for future changes (people and claude)
 
 1. Never downscale an imported photo and never save with lossy compression.
 2. Screen and export must use the same drawing code in `Doc.render`.
 3. Every edit must be undoable: call `editor.checkpoint()` before changing the project.
 4. The interface stays pure black.
 5. Do not change the signing settings or the application ID `com.covereditor.app`.
+
+## user and repository owner (aditya) how to give him reply
+
+1. He is 18 year old don't know anything in coding or any technicality do everything with AI (mostly claude)
+2. To give him reply send all the files collectively.
+3. Below the files write the full file location
+4. If the file is new write a "new" in front of file location
+5. After it do any explanation you (claude) wants to do
+6. Everything he ask you to change is purely based on what he see and feels should happen he don't know technical terms so you have to guess what he is trying to say and understand him from his perspective.
