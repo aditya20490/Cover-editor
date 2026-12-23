@@ -25,7 +25,7 @@ import android.widget.TextView;
 
 /** Small building blocks so the screens stay short and look alike. */
 final class Ui {
-    static final int ACCENT = 0xff2f6bff, CARD = 0xff161618, DIM = 0xff9a9a9a;
+    static final int ACCENT = 0xffffffff, CARD = 0xff232325, DIM = 0xff9a9a9a;
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -63,7 +63,7 @@ final class Ui {
     private static Drawable round(Context c, int color) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
-        g.setCornerRadius(dp(c, 12));
+        g.setCornerRadius(dp(c, 20));
         return new RippleDrawable(ColorStateList.valueOf(0x40ffffff), g, null);
     }
 
@@ -73,8 +73,18 @@ final class Ui {
         t.setMinHeight(dp(c, 40));
         t.setMinWidth(dp(c, 48));
         t.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
-        t.setBackground(round(c, on ? ACCENT : CARD));
+        Drawable back = round(c, CARD);
+        if (on) ((GradientDrawable) ((RippleDrawable) back).getDrawable(0)).setStroke(dp(c, 2), ACCENT);
+        t.setBackground(back);
         t.setOnClickListener(click);
+        return t;
+    }
+
+    /** The light pill for the one confirming action. */
+    static TextView primary(Context c, String text, View.OnClickListener click) {
+        TextView t = button(c, text, false, click);
+        t.setTextColor(Color.BLACK);
+        t.setBackground(round(c, 0xffd0d0d0));
         return t;
     }
 
@@ -334,6 +344,39 @@ final class Ui {
                 case "redo":
                     line(c, p, 15, 5, 20, 10, 15, 15);
                     line(c, p, 20, 10, 9, 10, 5, 12, 4, 16, 5, 19);
+                    break;
+                case "brightness":
+                    c.drawCircle(12, 12, 4, p);
+                    for (int i = 0; i < 8; i++) {
+                        line(c, p, 12, 3, 12, 5);
+                        c.rotate(45, 12, 12);
+                    }
+                    break;
+                case "contrast":
+                    c.drawCircle(12, 12, 9, p);
+                    for (int x = 13; x <= 19; x += 2) line(c, p, x, 6, x, 18);
+                    break;
+                case "saturation":
+                    line(c, p, 7, 11, 12, 3, 17, 11);
+                    c.drawArc(6, 8, 18, 20, -20, 220, false, p);
+                    break;
+                case "warmth":
+                    c.drawRoundRect(10, 3, 14, 16, 2, 2, p);
+                    c.drawCircle(12, 17.5f, 3.5f, p);
+                    break;
+                case "opacity":
+                    c.drawCircle(9, 12, 6, p);
+                    c.drawCircle(15, 12, 6, p);
+                    break;
+                case "filters":
+                    c.drawCircle(12, 8, 5, p);
+                    c.drawCircle(8, 15, 5, p);
+                    c.drawCircle(16, 15, 5, p);
+                    break;
+                case "compare":
+                    c.drawRect(3, 5, 10, 19, p);
+                    c.drawRect(14, 5, 21, 19, p);
+                    line(c, p, 12, 2, 12, 22);
                     break;
                 case "new":
                     line(c, p, 12, 5, 12, 19);
