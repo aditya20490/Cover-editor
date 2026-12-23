@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Matrix;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -38,6 +39,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private String tool = "";           // open tool panel
     private String tab = "Move";        // tab for the selected layer
     private float stepPx = 5, stepDeg = 0.5f, stepStretch = 1;
+    private String starNote = "";       // what the Remove ✦ panel says
     private EditText cropW, cropH;
     private boolean typingCrop, fillingCrop;
 
@@ -188,8 +190,8 @@ public class MainActivity extends Activity implements EditorView.Listener {
             return;
         }
         if (id.equals("erase")) {
-            closeTool();
-            removeWatermark();
+            if (tool.equals("erase")) closeTool();
+            else removeWatermark();
             return;
         }
         if (id.equals(tool)) {
@@ -242,6 +244,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
             case "pick": pickPanel(); break;
             case "layers": layersPanel(); break;
             case "canvas": canvasPanel(); break;
+            case "erase": starPanel(); break;
             case "adjust": adjustPanel(adjustTarget()); break;
             default:
                 Doc.Layer l = editor.selection();
@@ -674,7 +677,10 @@ public class MainActivity extends Activity implements EditorView.Listener {
         });
     }
 
-    /** One tap: takes the Gemini star off the selected photo, or off the first one. */
+    /**
+     * One tap: takes the Gemini star off the corners of the selected photo, or of the first one.
+     * The panel then stays open, so that any other star can be tapped.
+     */
     private void removeWatermark() {
         Doc.Layer target = adjustTarget();
         if (target == null) {
@@ -683,22 +689,83 @@ public class MainActivity extends Activity implements EditorView.Listener {
         }
         final int id = target.id;
         final Doc.Img before = target.img;
+        tool = "erase";
+        starNote = "Tap right on a star to remove it.";
+        editor.aim();
+        buildPanel();
         busy("Removing the watermark…", () -> {
-            Doc.Img clean = Store.removeWatermark(before);
+            StarTool.Result r = StarTool.auto(before);
             return () -> {
-                Doc.Layer l = editor.doc == null ? null : editor.doc.byId(id);
-                if (l == null || l.img != before) return;
-                if (clean == null) {
-                    toast("No star found in the bottom-right corner. Nothing changed.");
-                    return;
+                if (r == null) {
+                    starNote = "No star found in the corners.\nTap right on the star. Pinch to zoom in first if it is small.";
+                } else if (replacePhoto(id, before, r.img)) {
+                    starNote = "Star removed from the " + r.where + " corner. Undo brings it back.\n"
+                            + "Another star? Tap right on it.";
                 }
-                editor.checkpoint();
-                l.img = clean;
-                editor.refresh();
-                onChanged();
-                toast("Watermark removed. Undo brings it back.");
+                buildPanel();
             };
         });
+    }
+
+    @Override
+    public void onTarget(float x, float y, float reach) {
+        if (!tool.equals("erase")) return;
+        Doc.Layer target = null;                        // the top photo under the finger
+        for (int i = editor.doc.layers.size() - 1; target == null && i >= 0; i--) {
+            Doc.Layer l = editor.doc.layers.get(i);
+            if (l.type == Doc.IMAGE && l.contains(x, y)) target = l;
+        }
+        if (target == null) {
+            starNote = "That is outside the photo. Tap right on the star.";
+            buildPanel();
+            return;
+        }
+        final int id = target.id;
+        final Doc.Img before = target.img;
+
+        // from the canvas back to the photo's own pixels: the reverse of how Doc draws it
+        Matrix m = new Matrix();
+        m.setTranslate(-before.width() / 2f, -before.height() / 2f);
+        m.postScale((target.flipX ? -1 : 1) * target.w / before.width(),
+                (target.flipY ? -1 : 1) * target.h / before.height());
+        m.postRotate(target.rot);
+        m.postTranslate(target.cx, target.cy);
+        Matrix back = new Matrix();
+        if (!m.invert(back)) return;
+        float[] p = {x, y};
+        back.mapPoints(p);
+        final int px = (int) p[0], py = (int) p[1];
+        final int slack = Math.round(reach * before.width() / target.w);
+
+        busy("Looking for a star there…", () -> {
+            Doc.Img clean = StarTool.at(before, px, py, slack);
+            return () -> {
+                if (clean == null) {
+                    starNote = "No star found there. Nothing changed.\nZoom in and tap the middle of the star.";
+                } else if (replacePhoto(id, before, clean)) {
+                    starNote = "Star removed. Undo brings it back.\nAnother star? Tap right on it.";
+                }
+                buildPanel();
+            };
+        });
+    }
+
+    /** Swaps in the cleaned picture as one undoable step, if the layer is still the same. */
+    private boolean replacePhoto(int id, Doc.Img before, Doc.Img clean) {
+        Doc.Layer l = editor.doc == null ? null : editor.doc.byId(id);
+        if (l == null || l.img != before) return false;
+        editor.checkpoint();
+        l.img = clean;
+        editor.refresh();
+        return true;
+    }
+
+    private void starPanel() {
+        TextView note = Ui.label(this, starNote, 13, Color.WHITE);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(dp(8), dp(8), dp(8), dp(8));
+        add(note);
+        add(Ui.bar(this, act("Done", true, this::closeTool)));
     }
 
     private int brushMax() { return Math.max(100, Math.max(editor.doc.w, editor.doc.h) / 8); }
