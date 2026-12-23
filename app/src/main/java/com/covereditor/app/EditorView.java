@@ -56,7 +56,7 @@ final class EditorView extends View {
 
     private float scale = 1, tx, ty;
     private Bitmap buffer;
-    private boolean dirty = true, needFit = true;
+    private boolean dirty = true, needFit = true, comparing;
     private final float dp;
     private final Paint ui = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -89,6 +89,11 @@ final class EditorView extends View {
         undo.clear();
         redo.clear();
         needFit = true;
+        refresh();
+    }
+
+    void compare(boolean on) {
+        comparing = on;
         refresh();
     }
 
@@ -211,7 +216,16 @@ final class EditorView extends View {
             buffer.eraseColor(0);
             Canvas b = new Canvas(buffer);
             b.clipRect(page);
-            doc.render(b, viewMatrix());
+            Doc shown = doc;
+            if (comparing) {                    // "before": the same project without adjustments
+                shown = doc.copy();
+                for (Doc.Layer l : shown.layers) {
+                    if (l.type != Doc.IMAGE) continue;
+                    l.brightness = l.contrast = l.saturation = l.warmth = l.filter = 0;
+                    l.alpha = 1;
+                }
+            }
+            shown.render(b, viewMatrix());
             dirty = false;
         }
         c.drawBitmap(buffer, 0, 0, null);
@@ -269,7 +283,7 @@ final class EditorView extends View {
         float[] p = handles(l);
         ui.setStyle(Paint.Style.STROKE);
         ui.setStrokeWidth(1.5f * dp);
-        ui.setColor(0xff2f6bff);
+        ui.setColor(0xffffffff);
         for (int i = 0; i < 4; i++) {
             int a = i * 2, b = (i + 1) % 4 * 2;
             c.drawLine(p[a], p[a + 1], p[b], p[b + 1], ui);
