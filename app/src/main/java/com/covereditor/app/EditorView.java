@@ -18,12 +18,14 @@ import java.util.ArrayList;
 /** The canvas on screen: zoom, selection handles, dragging, crop box, drawing and eyedropper. */
 final class EditorView extends View {
 
-    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3, SPLIT = 4;
+    static final int MOVE = 0, CROP = 1, DRAW = 2, PICK = 3, SPLIT = 4, TARGET = 5;
 
     interface Listener {
         void onSelection();
         void onChanged();
         void onPicked(int color);
+        /** A tap in TARGET mode, in canvas pixels; reach is how far a fingertip may be off. */
+        void onTarget(float x, float y, float reach);
     }
 
     Doc doc;
@@ -44,6 +46,10 @@ final class EditorView extends View {
 
     // split grid
     int splitCols = 2, splitRows = 2;
+
+    // last tapped spot in TARGET mode, in canvas pixels
+    private float markX, markY;
+    private boolean marked;
 
     private final ArrayDeque<Doc> undo = new ArrayDeque<>();
     private final ArrayDeque<Doc> redo = new ArrayDeque<>();
@@ -78,6 +84,7 @@ final class EditorView extends View {
         doc = d;
         selected = -1;
         mode = MOVE;
+        marked = false;
         unsaved = false;
         undo.clear();
         redo.clear();
@@ -91,6 +98,13 @@ final class EditorView extends View {
     }
 
     Doc.Layer selection() { return doc == null ? null : doc.byId(selected); }
+
+    /** Every tap now points at a star; dragging still pans and two fingers still zoom. */
+    void aim() {
+        mode = TARGET;
+        marked = false;
+        refresh();
+    }
 
     void select(int id) {
         selected = id;
@@ -129,6 +143,7 @@ final class EditorView extends View {
             needFit = true;
         }
         if (mode == CROP) resetCrop();
+        marked = false;
         refresh();
         if (listener != null) listener.onSelection();
     }
@@ -204,6 +219,18 @@ final class EditorView extends View {
         if (mode == CROP) drawCrop(c);
         else if (mode == SPLIT) drawSplit(c);
         else if (mode == MOVE) drawSelection(c);
+        else if (mode == TARGET && marked) drawMark(c);
+    }
+
+    private void drawMark(Canvas c) {
+        float x = tx + markX * scale, y = ty + markY * scale;
+        ui.setStyle(Paint.Style.STROKE);
+        ui.setStrokeWidth(3 * dp);
+        ui.setColor(0xaa000000);
+        c.drawCircle(x, y, 14 * dp, ui);
+        ui.setStrokeWidth(1.2f * dp);
+        ui.setColor(0xffffffff);
+        c.drawCircle(x, y, 14 * dp, ui);
     }
 
     private void checker(Canvas c, RectF page) {
@@ -415,7 +442,7 @@ final class EditorView extends View {
             top.strokes.add(stroke);
             gesture = STROKE;
             refresh();
-        } else if (mode == SPLIT) {
+        } else if (mode == SPLIT || mode == TARGET) {
             gesture = PAN;
         } else if (mode == CROP) {
             RectF r = cropOnScreen();
@@ -473,7 +500,8 @@ final class EditorView extends View {
 
     private void move(MotionEvent e) {
         float x = e.getX(), y = e.getY();
-        if (!moved && Math.hypot(x - downX, y - downY) < 3 * dp && gesture != STROKE && gesture != SAMPLE) return;
+        float slop = (mode == TARGET ? 10 : 3) * dp;       // a tap may wobble a little
+        if (!moved && Math.hypot(x - downX, y - downY) < slop && gesture != STROKE && gesture != SAMPLE) return;
         moved = true;
         float dx = (x - downX) / scale, dy = (y - downY) / scale;
         Doc.Layer l = selection();
@@ -617,6 +645,13 @@ final class EditorView extends View {
     private void up(float x, float y) {
         if (gesture == STROKE) commit();
         else if (gesture == PAN && !moved && mode == MOVE && selected != -1) select(-1);
+        else if (gesture == PAN && !moved && mode == TARGET && listener != null) {
+            markX = docX(downX);
+            markY = docY(downY);
+            marked = true;
+            invalidate();
+            listener.onTarget(markX, markY, 24 * dp / scale);
+        }
         else if (gesture == SAMPLE && listener != null) listener.onPicked(brushColor);
         gesture = NONE;
         before = null;
