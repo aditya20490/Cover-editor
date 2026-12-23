@@ -15,6 +15,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.EditText;
@@ -35,7 +36,9 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private EditorView editor;
     private LinearLayout home, workspace, panel, tools;
     private ScrollView panelScroll;
-    private TextView status, undoButton, redoButton;
+    private TextView status, undoButton, redoButton, resetButton;
+    private String adjust = "brightness";   // the value the ruler changes
+    private int cardScroll;
     private String tool = "";           // open tool panel
     private String tab = "Move";        // tab for the selected layer
     private float stepPx = 5, stepDeg = 0.5f, stepStretch = 1;
@@ -83,7 +86,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         sub.setGravity(Gravity.CENTER);
         sub.setPadding(0, dp(6), 0, dp(32));
         home.addView(sub);
-        home.addView(Ui.button(this, "Open photo", true, v -> pick(PICK_BASE)),
+        home.addView(Ui.primary(this, "Open photo", v -> pick(PICK_BASE)),
                 new LinearLayout.LayoutParams(Ui.MATCH, dp(52)));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.MATCH, dp(52));
         p.topMargin = dp(12);
@@ -93,15 +96,12 @@ public class MainActivity extends Activity implements EditorView.Listener {
         workspace = Ui.column(this);
         LinearLayout top = Ui.row(this);
         top.setPadding(dp(8), dp(6), dp(8), dp(6));
-        top.addView(icon("new", v -> leave()));
-        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        undoButton = icon("undo", v -> editor.undo());
-        redoButton = icon("redo", v -> editor.redo());
-        top.addView(undoButton);
-        top.addView(redoButton);
-        LinearLayout.LayoutParams ex = new LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP);
-        ex.leftMargin = dp(10);
-        top.addView(Ui.button(this, "Export", true, v -> exportDialog()), ex);
+        TextView close = Ui.button(this, "✕", false, v -> leave());
+        top.addView(close, new LinearLayout.LayoutParams(dp(44), dp(40)));
+        status = Ui.label(this, "", 11, Ui.DIM);
+        status.setGravity(Gravity.CENTER);
+        top.addView(status, Ui.weight(1));
+        top.addView(Ui.primary(this, "Export", v -> exportDialog()));
         workspace.addView(top);
 
         editor = new EditorView(this);
@@ -109,9 +109,23 @@ public class MainActivity extends Activity implements EditorView.Listener {
         workspace.addView(editor, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
         LinearLayout info = Ui.row(this);
-        info.setPadding(dp(10), 0, dp(6), 0);
-        status = Ui.label(this, "", 11, Ui.DIM);
-        info.addView(status, Ui.weight(1));
+        info.setPadding(dp(6), 0, dp(6), 0);
+        undoButton = icon("undo", v -> editor.undo());
+        redoButton = icon("redo", v -> editor.redo());
+        info.addView(undoButton);
+        info.addView(redoButton);
+        info.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        resetButton = Ui.button(this, "Reset", false, null);
+        info.addView(resetButton);
+        info.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView compare = icon("compare", null);
+        compare.setOnTouchListener((v, e) -> {
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) editor.compare(true);
+            else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) editor.compare(false);
+            return true;
+        });
+        info.addView(compare);
         info.addView(small("Fit", v -> {
             editor.fit();
             onChanged();
@@ -169,11 +183,11 @@ public class MainActivity extends Activity implements EditorView.Listener {
         for (String[] item : list) {
             final String id = item[0];
             boolean on = id.equals(tool);
-            TextView t = Ui.label(this, item[1], 10, on ? Ui.ACCENT : 0xffcfcfcf);
+            TextView t = Ui.label(this, item[1], 10, on ? Ui.ACCENT : Ui.DIM);
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(6), 0, dp(4));
             t.setCompoundDrawablePadding(dp(3));
-            t.setCompoundDrawables(null, new Ui.Icon(this, id, on ? Ui.ACCENT : 0xffcfcfcf), null, null);
+            t.setCompoundDrawables(null, new Ui.Icon(this, id, on ? Ui.ACCENT : Ui.DIM), null, null);
             t.setOnClickListener(v -> openTool(id));
             tools.addView(t, new LinearLayout.LayoutParams(dp(58), Ui.WRAP));
         }
@@ -235,6 +249,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private void buildPanel() {
         cropW = cropH = null;
         panel.removeAllViews();
+        resetButton.setVisibility(View.INVISIBLE);
         buildTools();
         if (editor.doc == null) return;
         switch (tool) {
@@ -265,6 +280,10 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private TextView act(String text, boolean on, Runnable run) {
         return Ui.button(this, text, on, v -> run.run());
+    }
+
+    private TextView primary(String text, Runnable run) {
+        return Ui.primary(this, text, v -> run.run());
     }
 
     /** Change the selected layer as one undoable step. */
@@ -405,14 +424,14 @@ public class MainActivity extends Activity implements EditorView.Listener {
             final String name = names.get(i);
             boolean on = name.equals(l.font);
             if (on) selectedIndex = i;
-            TextView t = Ui.label(this, name + "   Abc नमस्ते", 18, on ? Ui.ACCENT : Color.WHITE);
+            TextView t = Ui.label(this, name + "   Abc नमस्ते", 18, on ? Ui.ACCENT : Ui.DIM);
             t.setTypeface(Fonts.get(name, false, false));
             t.setPadding(dp(12), dp(9), dp(12), dp(9));
             t.setOnClickListener(v -> {
                 editor.checkpoint();
                 live(l.id, x -> x.font = name);
                 for (int k = 0; k < list.getChildCount(); k++) {
-                    ((TextView) list.getChildAt(k)).setTextColor(Color.WHITE);
+                    ((TextView) list.getChildAt(k)).setTextColor(Ui.DIM);
                 }
                 t.setTextColor(Ui.ACCENT);
             });
@@ -523,23 +542,66 @@ public class MainActivity extends Activity implements EditorView.Listener {
             add(Ui.label(this, "Add a photo first.", 13, Ui.DIM));
             return;
         }
-        int id = l.id;
-        String[] filters = {"Normal", "B&W", "Sepia", "Invert", "Fade"};
-        View[] f = new View[filters.length];
-        for (int i = 0; i < filters.length; i++) {
-            final int k = i;
-            f[i] = act(filters[i], l.filter == i, () -> change(l, () -> l.filter = k));
+        final int id = l.id;
+        String[] keys = {"brightness", "contrast", "saturation", "warmth", "opacity", "filters"};
+        String[] names = {"Brightness", "Contrast", "Saturation", "Warmth", "Opacity", "Filters"};
+        int[] values = {l.brightness, l.contrast, l.saturation, l.warmth, Math.round(l.alpha * 100), l.filter};
+        View[] cards = new View[keys.length];
+        TextView chosen = null;
+        String chosenName = "";
+        int at = 0;
+        final HorizontalScrollView[] strip = new HorizontalScrollView[1];
+        for (int i = 0; i < keys.length; i++) {
+            final String key = keys[i];
+            boolean on = key.equals(adjust);
+            boolean changed = values[i] != (key.equals("opacity") ? 100 : 0);
+            TextView card = act(names[i] + (changed ? " •" : ""), on, () -> {
+                adjust = key;
+                cardScroll = strip[0].getScrollX();
+                buildPanel();
+            });
+            card.setTextSize(11);
+            card.setMinWidth(dp(82));
+            card.setMinHeight(dp(62));
+            card.setCompoundDrawables(null, new Ui.Icon(this, key, Color.WHITE), null, null);
+            cards[i] = card;
+            if (on) {
+                chosen = card;
+                chosenName = names[i];
+                at = i;
+            }
         }
-        add(Ui.strip(this, f));
-        add(slide("Brightness", -100, 100, l.brightness, id, (t, v) -> t.brightness = v));
-        add(slide("Contrast", -100, 100, l.contrast, id, (t, v) -> t.contrast = v));
-        add(slide("Saturation", -100, 100, l.saturation, id, (t, v) -> t.saturation = v));
-        add(slide("Warmth", -100, 100, l.warmth, id, (t, v) -> t.warmth = v));
-        add(slide("Opacity", 0, 100, Math.round(l.alpha * 100), id, (t, v) -> t.alpha = v / 100f));
-        add(Ui.bar(this, act("Reset", false, () -> change(l, () -> {
+        if (adjust.equals("filters")) {
+            String[] filters = {"Normal", "B&W", "Sepia", "Invert", "Fade"};
+            View[] f = new View[filters.length];
+            for (int i = 0; i < filters.length; i++) {
+                final int k = i;
+                f[i] = act(filters[i], l.filter == i, () -> change(l, () -> l.filter = k));
+            }
+            add(Ui.strip(this, f));
+        } else {
+            final int which = at;
+            final TextView card = chosen;
+            final String name = chosenName;
+            add(new Ruler(this, which == 4 ? 0 : -100, 100, values[which], () -> editor.checkpoint(), v -> {
+                card.setText(name + (v != (which == 4 ? 100 : 0) ? " •" : ""));
+                live(id, t -> {
+                    if (which == 0) t.brightness = v;
+                    else if (which == 1) t.contrast = v;
+                    else if (which == 2) t.saturation = v;
+                    else if (which == 3) t.warmth = v;
+                    else t.alpha = v / 100f;
+                });
+            }));
+        }
+        strip[0] = Ui.strip(this, cards);
+        add(strip[0]);
+        strip[0].post(() -> strip[0].scrollTo(cardScroll, 0));
+        resetButton.setVisibility(View.VISIBLE);
+        resetButton.setOnClickListener(v -> change(l, () -> {
             l.brightness = l.contrast = l.saturation = l.warmth = l.filter = 0;
             l.alpha = 1;
-        }))));
+        }));
     }
 
     private void cropPanel() {
@@ -568,7 +630,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
         add(Ui.bar(this,
                 act("Cancel", false, this::closeTool),
-                act("Apply", true, () -> {
+                primary("Apply", () -> {
                     editor.applyCrop();
                     closeTool();
                 })));
@@ -649,7 +711,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
         add(Ui.bar(this,
                 act("Close", false, this::closeTool),
-                act("Save all " + parts + " parts", true, () -> {
+                primary("Save all " + parts + " parts", () -> {
                     if (fits) saveParts();
                 })));
     }
@@ -765,7 +827,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         note.setGravity(Gravity.CENTER);
         note.setPadding(dp(8), dp(8), dp(8), dp(8));
         add(note);
-        add(Ui.bar(this, act("Done", true, this::closeTool)));
+        add(Ui.bar(this, primary("Done", this::closeTool)));
     }
 
     private int brushMax() { return Math.max(100, Math.max(editor.doc.w, editor.doc.h) / 8); }
@@ -785,7 +847,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
                     editor.erasing = true;
                     buildPanel();
                 }),
-                act("Done", true, this::closeTool)));
+                primary("Done", this::closeTool)));
         add(Ui.slider(this, "Size", 1, brushMax(), Math.round(editor.brushSize), null,
                 v -> editor.brushSize = v));
         add(Ui.slider(this, "Opacity", 1, 100, editor.brushAlpha, null, v -> editor.brushAlpha = v));
@@ -798,7 +860,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         swatch.setShadowLayer(4, 1, 1, Color.BLACK);
         swatch.setBackgroundColor(editor.brushColor);
         add(swatch);
-        add(Ui.bar(this, act("Done", true, this::closeTool)));
+        add(Ui.bar(this, primary("Done", this::closeTool)));
     }
 
     private static String hex(int c) { return String.format("#%06X", c & 0xffffff); }
