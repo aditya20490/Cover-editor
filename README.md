@@ -60,11 +60,9 @@ Java files are in `app/src/main/java/com/covereditor/app/`.
 4. The interface stays pure black.
 5. Do not change the signing settings or the application ID `com.covereditor.app`.
 
-## user and repository owner (aditya) how to give him reply
+## Replying to the repo owner (Aditya)
 
-1. He is 18 year old don't know anything in coding or any technicality do everything with AI (mostly claude)
-2. To give him reply send all the files collectively.
-3. Below the files write the full file location
-4. If the file is new write a "new" in front of file location
-5. After it do any explanation you (claude) wants to do
-6. Everything he ask you to change is purely based on what he see and feels should happen he don't know technical terms so you have to guess what he is trying to say and understand him from his perspective.
+- **Background:** Aditya is 18 and builds through AI (mostly Claude) rather than manual coding, so his requests are usually visual or feel-based rather than technical. Infer his intent from what he sees and wants to happen.
+- **Output format:** Provide all modified or new files together in one reply. (send files not written code in chat)
+- **File paths:** Put the full file path after sending all the files. Prefix new files with `new ` 
+- **Explanations:** Put any notes or explanations at last if you want to explain something to Aditya.
