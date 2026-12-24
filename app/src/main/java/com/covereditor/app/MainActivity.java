@@ -5,6 +5,9 @@ import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.ClipData;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.provider.MediaStore;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Matrix;
@@ -21,6 +24,7 @@ import android.view.WindowInsets;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -39,6 +43,9 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private TextView status, undoButton, redoButton, resetButton;
     private String adjust = "brightness";   // the value the ruler changes
     private int cardScroll;
+    private Ui.IntValue paint, showColour;     // paint is set while the colour panel is open
+    private int paintFirst, paintNow, modeBefore;
+    private boolean paintUndo, paintSaved;
     private String tool = "";           // open tool panel
     private String tab = "Move";        // tab for the selected layer
     private float stepPx = 5, stepDeg = 0.5f, stepStretch = 1;
@@ -179,7 +186,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
     private void buildTools() {
         tools.removeAllViews();
         String[][] list = {{"photo", "Photo"}, {"text", "Text"}, {"erase", "Remove ✦"}, {"adjust", "Adjust"}, {"crop", "Crop"}, {"split", "Split"},
-                {"draw", "Draw"}, {"pick", "Picker"}, {"layers", "Layers"}, {"canvas", "Canvas"}};
+                {"draw", "Draw"}, {"layers", "Layers"}, {"canvas", "Canvas"}};
         for (String[] item : list) {
             final String id = item[0];
             boolean on = id.equals(tool);
@@ -194,6 +201,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
     }
 
     private void openTool(String id) {
+        dropColour();
         if (id.equals("photo")) {
             closeTool();
             pick(PICK_OVERLAY);
@@ -230,14 +238,13 @@ public class MainActivity extends Activity implements EditorView.Listener {
             tool = id;
             editor.mode = EditorView.DRAW;
             editor.erasing = false;
-        } else if (id.equals("pick")) {
-            editor.mode = EditorView.PICK;
         }
         editor.refresh();
         buildPanel();
     }
 
     private void closeTool() {
+        dropColour();
         tool = "";
         editor.mode = EditorView.MOVE;
         editor.refresh();
@@ -252,15 +259,19 @@ public class MainActivity extends Activity implements EditorView.Listener {
         resetButton.setVisibility(View.INVISIBLE);
         buildTools();
         if (editor.doc == null) return;
+        if (paint != null) {
+            colourPanel();
+            onChanged();
+            return;
+        }
         switch (tool) {
             case "crop": cropPanel(); break;
             case "split": splitPanel(); break;
             case "draw": drawPanel(); break;
-            case "pick": pickPanel(); break;
             case "layers": layersPanel(); break;
             case "canvas": canvasPanel(); break;
             case "erase": starPanel(); break;
-            case "adjust": adjustPanel(adjustTarget()); break;
+            case "adjust": adjustPanel(editor.doc.look); break;
             default:
                 Doc.Layer l = editor.selection();
                 if (l != null && l.movable()) layerPanel(l);
@@ -450,17 +461,64 @@ public class MainActivity extends Activity implements EditorView.Listener {
         });
     }
 
-    private void color(int current, Ui.IntValue done) {
-        Ui.colorDialog(this, current, editor.brushColor, done);
+    /** Opens the colour panel. apply only sets the value; the one undo step is taken here. */
+    private void color(int current, boolean undoable, Ui.IntValue apply) {
+        paint = apply;
+        paintNow = current;
+        paintFirst = current | 0xff000000;
+        paintUndo = undoable;
+        paintSaved = false;
+        modeBefore = editor.mode;
+        buildPanel();
+    }
+
+    private void colourPanel() {
+        boolean picking = editor.mode == EditorView.PICK;
+        TextView drop = act("Pick", picking, () -> {
+            editor.mode = picking ? modeBefore : EditorView.PICK;
+            editor.refresh();
+            buildPanel();
+        });
+        drop.setCompoundDrawables(new Ui.Icon(this, "pick", Color.WHITE), null, null, null);
+        showColour = Ui.colorPanel(this, panel, drop, primary("Done", () -> {
+            dropColour();
+            editor.refresh();
+            buildPanel();
+        }), paintFirst, paintNow | 0xff000000, c -> {
+            if (paint == null || c == paintNow) return;
+            if (paintUndo && !paintSaved) {
+                editor.checkpoint();
+                paintSaved = true;
+            }
+            paintNow = c;
+            paint.set(c);
+            editor.refresh();
+        });
+    }
+
+    private void dropColour() {
+        if (paint == null) return;
+        paint = null;
+        if (editor.mode == EditorView.PICK) editor.mode = modeBefore;
+    }
+
+    /** Changes a text layer, found again by id because undo replaces the layer objects. */
+    private void textColour(int current, int id, IntLayerEdit edit) {
+        color(current, true, c -> {
+            Doc.Layer t = editor.doc.byId(id);
+            if (t == null) return;
+            edit.apply(t, c);
+            Doc.measure(t);
+        });
     }
 
     private void styleTab(Doc.Layer l) {
         add(Ui.bar(this,
-                act("Text colour", false, () -> color(l.color, c -> change(l, () -> l.color = c))),
-                act("Outline colour", false, () -> color(l.outlineColor, c -> change(l, () -> {
-                    l.outlineColor = c;
-                    if (l.outline == 0) l.outline = 0.04f;
-                }))),
+                act("Text colour", false, () -> textColour(l.color, l.id, (t, c) -> t.color = c)),
+                act("Outline colour", false, () -> textColour(l.outlineColor, l.id, (t, c) -> {
+                    t.outlineColor = c;
+                    if (t.outline == 0) t.outline = 0.04f;
+                })),
                 act("Shadow", l.shadow, () -> change(l, () -> l.shadow = !l.shadow))));
         add(slide("Outline", 0, 100, Math.round(l.outline * 500), l.id, (t, v) -> t.outline = v / 500f));
         add(slide("Opacity", 0, 100, Math.round(l.alpha * 100), l.id, (t, v) -> t.alpha = v / 100f));
@@ -543,9 +601,9 @@ public class MainActivity extends Activity implements EditorView.Listener {
             return;
         }
         final int id = l.id;
-        String[] keys = {"brightness", "contrast", "saturation", "warmth", "opacity", "filters"};
-        String[] names = {"Brightness", "Contrast", "Saturation", "Warmth", "Opacity", "Filters"};
-        int[] values = {l.brightness, l.contrast, l.saturation, l.warmth, Math.round(l.alpha * 100), l.filter};
+        String[] keys = {"brightness", "contrast", "saturation", "warmth", "filters"};
+        String[] names = {"Brightness", "Contrast", "Saturation", "Warmth", "Filters"};
+        int[] values = {l.brightness, l.contrast, l.saturation, l.warmth, l.filter};
         View[] cards = new View[keys.length];
         TextView chosen = null;
         String chosenName = "";
@@ -554,7 +612,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         for (int i = 0; i < keys.length; i++) {
             final String key = keys[i];
             boolean on = key.equals(adjust);
-            boolean changed = values[i] != (key.equals("opacity") ? 100 : 0);
+            boolean changed = values[i] != 0;
             TextView card = act(names[i] + (changed ? " •" : ""), on, () -> {
                 adjust = key;
                 cardScroll = strip[0].getScrollX();
@@ -583,14 +641,13 @@ public class MainActivity extends Activity implements EditorView.Listener {
             final int which = at;
             final TextView card = chosen;
             final String name = chosenName;
-            add(new Ruler(this, which == 4 ? 0 : -100, 100, values[which], () -> editor.checkpoint(), v -> {
-                card.setText(name + (v != (which == 4 ? 100 : 0) ? " •" : ""));
+            add(new Ruler(this, -100, 100, values[which], () -> editor.checkpoint(), v -> {
+                card.setText(name + (v != 0 ? " •" : ""));
                 live(id, t -> {
                     if (which == 0) t.brightness = v;
                     else if (which == 1) t.contrast = v;
                     else if (which == 2) t.saturation = v;
-                    else if (which == 3) t.warmth = v;
-                    else t.alpha = v / 100f;
+                    else t.warmth = v;
                 });
             }));
         }
@@ -600,7 +657,6 @@ public class MainActivity extends Activity implements EditorView.Listener {
         resetButton.setVisibility(View.VISIBLE);
         resetButton.setOnClickListener(v -> change(l, () -> {
             l.brightness = l.contrast = l.saturation = l.warmth = l.filter = 0;
-            l.alpha = 1;
         }));
     }
 
@@ -775,7 +831,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         Doc.Layer target = null;                        // the top photo under the finger
         for (int i = editor.doc.layers.size() - 1; target == null && i >= 0; i--) {
             Doc.Layer l = editor.doc.layers.get(i);
-            if (l.type == Doc.IMAGE && l.contains(x, y)) target = l;
+            if (!l.hidden && l.type == Doc.IMAGE && l.contains(x, y)) target = l;
         }
         if (target == null) {
             starNote = "That is outside the photo. Tap right on the star.";
@@ -834,10 +890,9 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void drawPanel() {
         add(Ui.bar(this,
-                act("Colour", false, () -> color(editor.brushColor, c -> {
+                act("Colour", false, () -> color(editor.brushColor, false, c -> {
                     editor.brushColor = c;
                     editor.erasing = false;
-                    buildPanel();
                 })),
                 act("Brush", !editor.erasing, () -> {
                     editor.erasing = false;
@@ -851,39 +906,38 @@ public class MainActivity extends Activity implements EditorView.Listener {
         add(Ui.slider(this, "Size", 1, brushMax(), Math.round(editor.brushSize), null,
                 v -> editor.brushSize = v));
         add(Ui.slider(this, "Opacity", 1, 100, editor.brushAlpha, null, v -> editor.brushAlpha = v));
+        add(Ui.slider(this, "Softness", 0, 100, editor.brushSoft, null, v -> editor.brushSoft = v));
     }
-
-    private void pickPanel() {
-        TextView swatch = Ui.label(this, hex(editor.brushColor) + "   (touch the picture)", 14, Color.WHITE);
-        swatch.setGravity(Gravity.CENTER);
-        swatch.setPadding(0, dp(10), 0, dp(10));
-        swatch.setShadowLayer(4, 1, 1, Color.BLACK);
-        swatch.setBackgroundColor(editor.brushColor);
-        add(swatch);
-        add(Ui.bar(this, primary("Done", this::closeTool)));
-    }
-
-    private static String hex(int c) { return String.format("#%06X", c & 0xffffff); }
 
     private void layersPanel() {
         ArrayList<Doc.Layer> list = editor.doc.layers;
+        Doc.Layer picked = editor.selection();
+        if (picked != null) add(slide("Opacity", 0, 100, Math.round(picked.alpha * 100), picked.id,
+                (t, v) -> t.alpha = v / 100f));
         for (int i = list.size() - 1; i >= 0; i--) {
             Doc.Layer l = list.get(i);
             String name = l.base ? "Base photo" : l.type == Doc.IMAGE ? "Photo " + l.img.width() + "×" + l.img.height()
                     : l.type == Doc.TEXT ? "Text: " + l.text.replace('\n', ' ')
                     : "Doodle";
-            if (name.length() > 28) name = name.substring(0, 28) + "…";
+            if (name.length() > 18) name = name.substring(0, 18) + "…";
             TextView open = act(name, l.id == editor.selected, () -> {
-                if (l.base) {
-                    tool = "adjust";
+                if (l.id != editor.selected) {          // first tap selects, second tap edits
                     editor.select(l.id);
                 } else if (l.movable()) {
                     tool = "";
-                    editor.select(l.id);
+                    buildPanel();
                 }
             });
             LinearLayout r = Ui.row(this);
+            ImageView small = new ImageView(this);
+            small.setImageBitmap(thumb(l));
+            small.setBackgroundColor(0xff222222);
+            small.setAlpha(l.hidden ? 0.3f : 1f);
+            r.addView(small, new LinearLayout.LayoutParams(dp(40), dp(40)));
             r.addView(open, Ui.weight(1));
+            TextView eye = act("", false, () -> change(l, () -> l.hidden = !l.hidden));
+            eye.setCompoundDrawables(null, new Ui.Icon(this, l.hidden ? "eyeoff" : "eye", Color.WHITE), null, null);
+            r.addView(eye);
             if (!l.base) {
                 r.addView(act("▲", false, () -> reorder(l, 1)));
                 r.addView(act("▼", false, () -> reorder(l, -1)));
@@ -893,6 +947,23 @@ public class MainActivity extends Activity implements EditorView.Listener {
             add(r);
         }
         if (list.isEmpty()) add(Ui.label(this, "No layers yet.", 13, Ui.DIM));
+    }
+
+    /** One layer on its own, drawn small by the same code as the export. */
+    private Bitmap thumb(Doc.Layer l) {
+        int size = dp(40);
+        Doc d = editor.doc, one = new Doc(d.w, d.h);
+        Doc.Layer only = l.copy();
+        only.hidden = false;
+        only.alpha = 1;
+        one.layers.add(only);
+        float k = (float) size / Math.max(d.w, d.h);
+        Matrix m = new Matrix();
+        m.setScale(k, k);
+        m.postTranslate((size - d.w * k) / 2, (size - d.h * k) / 2);
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        one.render(new Canvas(b), m);
+        return b;
     }
 
     private void canvasPanel() {
@@ -909,12 +980,8 @@ public class MainActivity extends Activity implements EditorView.Listener {
                     editor.refresh();
                 })));
         add(Ui.bar(this,
-                act("Background colour", false, () -> color(
-                        editor.doc.background == 0 ? 0xff000000 : editor.doc.background, c -> {
-                            editor.checkpoint();
-                            editor.doc.background = c;
-                            editor.refresh();
-                        })),
+                act("Background colour", false,
+                        () -> color(editor.doc.background, true, c -> editor.doc.background = c)),
                 act("Transparent", editor.doc.background == 0, () -> {
                     editor.checkpoint();
                     editor.doc.background = 0;
@@ -927,12 +994,13 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     @Override
     public void onSelection() {
+        dropColour();
         if (tool.equals("crop") || tool.equals("draw")) {
             if (editor.mode == EditorView.MOVE) tool = "";
         } else {
             Doc.Layer l = editor.selection();
             if (l != null && l.movable() && (tool.equals("canvas")
-                    || (tool.equals("adjust") && l.type != Doc.IMAGE))) tool = "";
+                    || tool.equals("adjust"))) tool = "";
         }
         buildPanel();
     }
@@ -956,7 +1024,14 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     @Override
     public void onPicked(int color) {
-        if (tool.equals("pick")) buildPanel();
+        if (paint != null) showColour.set(color);
+    }
+
+    @Override
+    public void onPickDone() {
+        editor.mode = modeBefore;
+        editor.refresh();
+        buildPanel();
     }
 
     private void addText() {
@@ -967,6 +1042,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
         l.cx = d.w / 2f;
         l.cy = d.h / 2f;
         Doc.measure(l);
+        l.color = readable(d, l);
         d.layers.add(l);
         tool = "";
         tab = "Text";
@@ -974,7 +1050,34 @@ public class MainActivity extends Activity implements EditorView.Listener {
         editor.select(l.id);
     }
 
+    /** Black on a light spot, white on a dark one. */
+    private static int readable(Doc d, Doc.Layer l) {
+        Bitmap b = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888);
+        Matrix m = new Matrix();
+        m.setTranslate(l.w / 2 - l.cx, l.h / 2 - l.cy);
+        m.postScale(16 / l.w, 4 / l.h);
+        d.render(new Canvas(b), m);
+        float sum = 0;
+        for (int x = 0; x < 16; x++) {
+            for (int y = 0; y < 4; y++) {
+                int c = b.getPixel(x, y);
+                sum += (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c))
+                        * Color.alpha(c) / 255f;
+            }
+        }
+        b.recycle();
+        return sum / 64 > 140 ? 0xff000000 : 0xffffffff;
+    }
+
     private void pick(int request) {
+        if (request != PICK_FONT && Build.VERSION.SDK_INT >= 33) {
+            Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            photos.setType("image/*");
+            if (request == PICK_OVERLAY) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,
+                    Math.min(20, MediaStore.getPickImagesMaxLimit()));
+            startActivityForResult(photos, request);
+            return;
+        }
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType(request == PICK_FONT ? "*/*" : "image/*");
@@ -1043,6 +1146,7 @@ public class MainActivity extends Activity implements EditorView.Listener {
 
     private void start(Doc d) {
         tool = "";
+        paint = null;
         editor.setDoc(d);
         showHome(false);
         buildPanel();
@@ -1162,7 +1266,11 @@ public class MainActivity extends Activity implements EditorView.Listener {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (editor.doc == null) super.onBackPressed();
-        else if (!tool.isEmpty()) closeTool();
+        else if (paint != null) {
+            dropColour();
+            editor.refresh();
+            buildPanel();
+        } else if (!tool.isEmpty()) closeTool();
         else if (editor.selected != -1) editor.select(-1);
         else leave();
     }
