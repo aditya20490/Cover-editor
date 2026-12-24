@@ -1,7 +1,8 @@
 package com.covereditor.app;
 
-import android.app.AlertDialog;
 import android.content.Context;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -175,55 +176,56 @@ final class Ui {
     private static final int[] SWATCHES = {0xffffffff, 0xff000000, 0xffff3b30, 0xffff9500, 0xffffcc00,
             0xff34c759, 0xff00c7be, 0xff2f6bff, 0xffaf52de, 0xffff2d92, 0xff8e8e93, 0xff8b5a2b};
 
-    static void colorDialog(final Context c, int initial, int picked, final IntValue done) {
+    /** Adds the colour controls to a panel. Returns a setter for the eyedropper. */
+    static IntValue colorPanel(final Context c, LinearLayout box, TextView drop, TextView done,
+                               int first, int current, final IntValue change) {
         final float[] hsv = new float[3];
-        Color.colorToHSV(initial, hsv);
-        LinearLayout box = column(c);
-        box.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), 0);
+        final boolean[] filling = {false};
         final View preview = new View(c);
-        box.addView(preview, new LinearLayout.LayoutParams(MATCH, dp(c, 40)));
         final EditText hex = new EditText(c);
         hex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         hex.setGravity(Gravity.CENTER);
         hex.setSingleLine(true);
-
-        final Runnable show = () -> {
-            int col = Color.HSVToColor(hsv);
-            preview.setBackgroundColor(col);
-            hex.setText(String.format("#%06X", col & 0xffffff));
-        };
+        hex.setTextColor(Color.WHITE);
         final SeekBar[] bars = new SeekBar[3];
-        final Runnable sync = () -> {
+
+        final IntValue show = col -> {
+            filling[0] = true;
+            Color.colorToHSV(col, hsv);
             bars[0].setProgress(Math.round(hsv[0]));
             bars[1].setProgress(Math.round(hsv[1] * 100));
             bars[2].setProgress(Math.round(hsv[2] * 100));
+            preview.setBackgroundColor(col);
+            hex.setText(String.format("#%06X", col & 0xffffff));
+            filling[0] = false;
         };
 
-        View[] dots = new View[SWATCHES.length + 1];
-        for (int i = 0; i < dots.length; i++) {
-            final int col = i == 0 ? picked : SWATCHES[i - 1];
+        LinearLayout head = row(c);
+        head.addView(preview, new LinearLayout.LayoutParams(dp(c, 36), dp(c, 36)));
+        head.addView(hex, weight(1));
+        head.addView(drop);
+        head.addView(done);
+        box.addView(head);
+
+        LinearLayout dots = row(c);
+        for (int i = 0; i <= SWATCHES.length; i++) {
+            final int col = i == 0 ? first : SWATCHES[i - 1];
             View v = new View(c);
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
             g.setColor(col);
             g.setStroke(dp(c, i == 0 ? 3 : 1), i == 0 ? ACCENT : 0xff555555);
             v.setBackground(g);
-            v.setLayoutParams(new ViewGroup.LayoutParams(dp(c, 34), dp(c, 34)));
             v.setOnClickListener(x -> {
-                Color.colorToHSV(col, hsv);
-                sync.run();
-                show.run();
+                show.set(col);
+                change.set(col);
             });
-            dots[i] = v;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(c, 32), dp(c, 32));
+            p.setMargins(dp(c, 4), dp(c, 6), dp(c, 4), dp(c, 6));
+            dots.addView(v, p);
         }
         HorizontalScrollView s = new HorizontalScrollView(c);
-        LinearLayout r = row(c);
-        for (View v : dots) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34));
-            p.setMargins(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 8));
-            r.addView(v, p);
-        }
-        s.addView(r);
+        s.addView(dots);
         box.addView(s);
 
         String[] names = {"Hue", "Strength", "Light"};
@@ -231,32 +233,44 @@ final class Ui {
         for (int i = 0; i < 3; i++) {
             final int k = i;
             LinearLayout line = slider(c, names[i], 0, max[i], 0, null, v -> {
+                if (filling[0]) return;
                 hsv[k] = k == 0 ? v : v / 100f;
-                show.run();
+                int col = Color.HSVToColor(hsv);
+                filling[0] = true;
+                preview.setBackgroundColor(col);
+                hex.setText(String.format("#%06X", col & 0xffffff));
+                filling[0] = false;
+                change.set(col);
             });
             bars[i] = (SeekBar) line.getChildAt(1);
             line.removeViewAt(2);
             box.addView(line);
         }
-        box.addView(hex);
-        sync.run();
-        show.run();
+        show.set(current);
 
-        new AlertDialog.Builder(c)
-                .setTitle("Colour")
-                .setView(box)
-                .setPositiveButton("Use", (d, w) -> {
-                    int col = Color.HSVToColor(hsv);
-                    try {
-                        String t = hex.getText().toString().trim();
-                        col = Color.parseColor(t.startsWith("#") ? t : "#" + t);
-                    } catch (IllegalArgumentException ignored) {
-                        // keep the slider colour
-                    }
-                    done.set(col | 0xff000000);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        hex.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence t, int a, int b, int n) { }
+            @Override public void onTextChanged(CharSequence t, int a, int b, int n) { }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                String t = e.toString().replace("#", "").trim();
+                if (filling[0] || !t.matches("[0-9a-fA-F]{6}")) return;
+                int col = 0xff000000 | Integer.parseInt(t, 16);
+                filling[0] = true;
+                Color.colorToHSV(col, hsv);
+                bars[0].setProgress(Math.round(hsv[0]));
+                bars[1].setProgress(Math.round(hsv[1] * 100));
+                bars[2].setProgress(Math.round(hsv[2] * 100));
+                preview.setBackgroundColor(col);
+                filling[0] = false;
+                change.set(col);
+            }
+        });
+        return col -> {
+            show.set(col);
+            change.set(col);
+        };
     }
 
     /** Line icons drawn in code on a 24 x 24 grid. */
@@ -312,6 +326,12 @@ final class Ui {
                     break;
                 case "draw":
                     line(c, p, 4, 20, 5, 15, 16, 4, 20, 8, 9, 19, 4, 20);
+                    break;
+                case "eye":
+                case "eyeoff":
+                    c.drawOval(2, 6, 22, 18, p);
+                    c.drawCircle(12, 12, 3, p);
+                    if (name.equals("eyeoff")) line(c, p, 4, 20, 20, 4);
                     break;
                 case "pick":
                     line(c, p, 3, 21, 5, 19, 5, 16, 13, 8, 16, 11, 8, 19, 5, 19);
