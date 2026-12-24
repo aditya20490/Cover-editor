@@ -1,6 +1,7 @@
 package com.covereditor.app;
 
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -73,6 +74,7 @@ final class Doc {
         int color;
         float size;
         boolean erase;
+        float soft;                 // 0 = hard edge, 1 = softest
 
         Stroke copy() {
             Stroke s = new Stroke();
@@ -80,6 +82,7 @@ final class Doc {
             s.color = color;
             s.size = size;
             s.erase = erase;
+            s.soft = soft;
             return s;
         }
     }
@@ -94,6 +97,7 @@ final class Doc {
         float cx, cy, w, h, rot;
         boolean flipX, flipY;
         float alpha = 1;
+        boolean hidden;
 
         // picture
         Img img;
@@ -121,7 +125,7 @@ final class Doc {
         Layer copy() {
             Layer l = new Layer(type);
             l.id = id; l.base = base; l.cx = cx; l.cy = cy; l.w = w; l.h = h; l.rot = rot;
-            l.flipX = flipX; l.flipY = flipY; l.alpha = alpha; l.img = img;
+            l.flipX = flipX; l.flipY = flipY; l.alpha = alpha; l.img = img; l.hidden = hidden;
             l.brightness = brightness; l.contrast = contrast; l.saturation = saturation;
             l.warmth = warmth; l.filter = filter;
             l.text = text; l.font = font; l.size = size; l.color = color;
@@ -141,7 +145,7 @@ final class Doc {
 
         /** Can be picked up and moved on the canvas. */
         boolean movable() {
-            return !base && type != DOODLE;
+            return !hidden && !base && type != DOODLE;
         }
 
         boolean adjusted() {
@@ -162,6 +166,8 @@ final class Doc {
     ColorSpace colorSpace = ColorSpace.get(ColorSpace.Named.SRGB);
     ArrayList<Layer> layers = new ArrayList<>();
 
+    Layer look = new Layer(IMAGE);  // Adjust settings for the whole picture
+
     Doc(int w, int h) {
         this.w = w;
         this.h = h;
@@ -171,18 +177,20 @@ final class Doc {
         Doc d = new Doc(w, h);
         d.background = background;
         d.colorSpace = colorSpace;
+        d.look = look.copy();
         for (Layer l : layers) d.layers.add(l.copy());
         return d;
     }
 
     Layer byId(int id) {
         for (Layer l : layers) if (l.id == id) return l;
+        if (look.id == id) return look;
         return null;
     }
 
     /** True when the project is exactly the one imported file, so its original bytes can be saved. */
     boolean untouched() {
-        if (layers.size() != 1) return false;
+        if (layers.size() != 1 || look.adjusted() || layers.get(0).hidden) return false;
         Layer l = layers.get(0);
         return l.type == IMAGE && l.base && l.img.source != null && l.img.source.exists()
                 && w == l.img.width() && h == l.img.height()
@@ -266,6 +274,26 @@ final class Doc {
 
     /** view maps canvas pixels to the target. Export passes an identity matrix. */
     void render(Canvas c, Matrix view) {
+        if (!look.adjusted()) {
+            draw(c, view);
+            return;
+        }
+        // all layers are drawn into one group, so the adjustment covers them together
+        Paint p = new Paint();
+        p.setColorFilter(new ColorMatrixColorFilter(colors(look)));
+        c.saveLayer(null, p);
+        draw(c, view);
+        c.restore();
+        if (look.brightness > 0) {
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+            p.setAlpha(Math.round(look.brightness * 2.55f));
+            c.saveLayer(null, p);
+            draw(c, view);
+            c.restore();
+        }
+    }
+
+    private void draw(Canvas c, Matrix view) {
         if (background != 0) {
             Paint bg = new Paint();
             bg.setColor(background);
@@ -275,6 +303,7 @@ final class Doc {
             c.restore();
         }
         for (Layer l : layers) {
+            if (l.hidden) continue;
             if (l.type == IMAGE) drawImage(c, view, l);
             else if (l.type == TEXT) drawText(c, view, l);
             else drawDoodle(c, view, l);
@@ -350,7 +379,7 @@ final class Doc {
         ColorMatrix sat = new ColorMatrix();
         sat.setSaturation(1 + l.saturation / 100f);
         out.postConcat(sat);
-        float k = 1 + l.contrast / 100f;
+        float k = 1 + l.contrast / 200f;   // gentle: 0.5x to 1.5x, never flat grey
         float t = 127.5f * (1 - k);
         float dim = 1 + Math.min(0, l.brightness) / 200f;     // darker: a gain, so black stays black
         float warm = l.warmth * 0.0015f;
@@ -407,14 +436,20 @@ final class Doc {
             if (s.pts.isEmpty()) continue;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setColor(s.color);
-            if (s.erase) p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+            if (s.erase) {
+                p.setColor(0xff000000);
+                p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+            }
+            float width = s.size * (1 - s.soft / 2);        // the feather fills the rest
+            if (s.soft > 0) p.setMaskFilter(new BlurMaskFilter(
+                    Math.max(0.1f, s.size * s.soft / 4), BlurMaskFilter.Blur.NORMAL));
             float[] a = s.pts.get(0);
             if (s.pts.size() == 1) {
-                c.drawCircle(a[0], a[1], s.size / 2, p);
+                c.drawCircle(a[0], a[1], width / 2, p);
                 continue;
             }
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(s.size);
+            p.setStrokeWidth(width);
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
             Path path = new Path();
