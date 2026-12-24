@@ -7,7 +7,6 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.provider.MediaStore;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Matrix;
@@ -1069,15 +1068,30 @@ public class MainActivity extends Activity implements EditorView.Listener {
         return sum / 64 > 140 ? 0xff000000 : 0xffffffff;
     }
 
+    private Gallery gallery;
+
     private void pick(int request) {
-        if (request != PICK_FONT && Build.VERSION.SDK_INT >= 33) {
-            Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES);
-            photos.setType("image/*");
-            if (request == PICK_OVERLAY) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,
-                    Math.min(20, MediaStore.getPickImagesMaxLimit()));
-            startActivityForResult(photos, request);
+        if (request == PICK_FONT) {
+            browse(request);
             return;
         }
+        if (gallery != null && gallery.isShowing()) return;
+        gallery = new Gallery(this, request == PICK_OVERLAY, uris -> {
+            ClipData clip = ClipData.newRawUri("", uris.get(0));
+            for (int n = 1; n < uris.size(); n++) clip.addItem(new ClipData.Item(uris.get(n)));
+            Intent data = new Intent();
+            data.setClipData(clip);
+            onActivityResult(request, RESULT_OK, data);
+        }, () -> browse(request));
+        gallery.show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request == Gallery.REQUEST && gallery != null && gallery.isShowing()) gallery.load();
+    }
+
+    private void browse(int request) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType(request == PICK_FONT ? "*/*" : "image/*");
