@@ -24,6 +24,7 @@ final class EditorView extends View {
         void onSelection();
         void onChanged();
         void onPicked(int color);
+        void onPickDone();
         /** A tap in TARGET mode, in canvas pixels; reach is how far a fingertip may be off. */
         void onTarget(float x, float y, float reach);
     }
@@ -39,6 +40,7 @@ final class EditorView extends View {
     float brushSize = 12;
     int brushAlpha = 100;
     boolean erasing;
+    int brushSoft;              // 0..100
 
     // crop box in canvas pixels
     final RectF crop = new RectF();
@@ -219,10 +221,10 @@ final class EditorView extends View {
             Doc shown = doc;
             if (comparing) {                    // "before": the same project without adjustments
                 shown = doc.copy();
+                shown.look = new Doc.Layer(Doc.IMAGE);
                 for (Doc.Layer l : shown.layers) {
                     if (l.type != Doc.IMAGE) continue;
                     l.brightness = l.contrast = l.saturation = l.warmth = l.filter = 0;
-                    l.alpha = 1;
                 }
             }
             shown.render(b, viewMatrix());
@@ -440,7 +442,7 @@ final class EditorView extends View {
         } else if (mode == DRAW) {
             before = doc.copy();
             Doc.Layer top = doc.layers.isEmpty() ? null : doc.layers.get(doc.layers.size() - 1);
-            if (top == null || top.type != Doc.DOODLE) {
+            if (top == null || top.type != Doc.DOODLE || top.hidden) {
                 top = new Doc.Layer(Doc.DOODLE);
                 top.cx = doc.w / 2f;
                 top.cy = doc.h / 2f;
@@ -452,6 +454,7 @@ final class EditorView extends View {
             stroke.color = (brushColor & 0xffffff) | (Math.round(brushAlpha * 2.55f) << 24);
             stroke.size = brushSize;
             stroke.erase = erasing;
+            stroke.soft = brushSoft / 100f;
             stroke.pts.add(new float[]{docX(x), docY(y)});
             top.strokes.add(stroke);
             gesture = STROKE;
@@ -666,7 +669,7 @@ final class EditorView extends View {
             invalidate();
             listener.onTarget(markX, markY, 24 * dp / scale);
         }
-        else if (gesture == SAMPLE && listener != null) listener.onPicked(brushColor);
+        else if (gesture == SAMPLE && listener != null) listener.onPickDone();
         gesture = NONE;
         before = null;
         if (listener != null) listener.onChanged();
@@ -681,9 +684,6 @@ final class EditorView extends View {
         doc.render(new Canvas(one), m);
         int c = one.getPixel(0, 0);
         one.recycle();
-        if ((c >>> 24) != 0) {
-            brushColor = c | 0xff000000;
-            if (listener != null) listener.onChanged();
-        }
+        if ((c >>> 24) != 0 && listener != null) listener.onPicked(c | 0xff000000);
     }
 }
